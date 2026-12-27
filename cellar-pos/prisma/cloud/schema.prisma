@@ -1,0 +1,30 @@
+generator client {
+  provider = "prisma-client-js"
+  output = "../../generated/cloud-api"
+}
+datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+}
+model Entry {
+  seq Int @id
+  id String @unique
+  writer String
+  store String
+  register String
+  time String
+  kind String
+  payload String
+}
+
+
+model ReportingEvent {
+  id          String   @id
+  store       String
+  register    String
+  occurredAt  DateTime
+  receivedAt  DateTime @default(now())
+  totalCents  Int
+
+  @@index([store, occurredAt])
+}

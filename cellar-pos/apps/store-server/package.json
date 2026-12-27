@@ -1,0 +1,20 @@
+{
+  "name": "@cellar/store-server",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "generate": "prisma generate --schema ../../prisma/local",
+    "build": "node --check src/main.cjs && node --check src/api.cjs",
+    "start": "node src/main.cjs",
+    "test": "node --test ../../test/api.test.cjs ../../test/store.test.cjs ../../test/operations.test.cjs ../../test/recovery.test.cjs ../../test/lan.test.cjs ../../test/authority.test.cjs"
+  },
+  "dependencies": {
+    "express": "5.1.0",
+    "dotenv": "16.6.1",
+    "otpauth": "9.4.1",
+    "@prisma/client": "6.19.0"
+  },
+  "devDependencies": {
+    "prisma": "6.19.0"
+  }
+}

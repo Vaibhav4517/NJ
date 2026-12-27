@@ -1,0 +1,7 @@
+node_modules/
+generated/
+dist/
+release/
+.env
+*.db*
+apps/store-server/data/

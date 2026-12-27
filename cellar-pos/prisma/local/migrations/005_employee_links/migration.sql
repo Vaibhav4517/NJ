@@ -1,0 +1,10 @@
+ALTER TABLE AuditLog ADD COLUMN actorId TEXT REFERENCES User(id);
+ALTER TABLE Shift ADD COLUMN operatorId TEXT REFERENCES User(id);
+ALTER TABLE Payout ADD COLUMN vendorId TEXT REFERENCES Vendor(id);
+ALTER TABLE ManagerApproval ADD COLUMN approverId TEXT REFERENCES User(id);
+UPDATE Payout SET vendorId=(SELECT b.vendorId FROM VendorPaymentAllocation a JOIN VendorBill b ON b.id=a.billId WHERE a.payoutId=Payout.id);
+INSERT OR IGNORE INTO ProductPack(id,productId,barcode,units,price) SELECT 'unit/'||productId,productId,NULL,1,price FROM SaleItem WHERE packId IS NULL;
+UPDATE SaleItem SET packId='unit/'||productId WHERE packId IS NULL;
+CREATE INDEX AuditLog_actor ON AuditLog(actorId,time);
+CREATE INDEX Sale_customer_time ON Sale(phone,time);
+CREATE INDEX LoyaltyTransaction_customer ON LoyaltyTransaction(phone);

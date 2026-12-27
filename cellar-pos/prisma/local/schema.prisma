@@ -1,0 +1,450 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../generated/store-sqlite"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("LOCAL_URL")
+}
+
+model Entry {
+  command   CommandMetadata?
+  seq       Int              @id @default(autoincrement())
+  id        String           @unique
+  writer    String
+  store     String
+  register  String
+  time      String
+  kind      String
+  payload   String
+  AuditLog  AuditLog?
+  SyncEvent SyncEvent?
+}
+
+model User {
+  id                                       String            @id
+  username                                 String            @unique(map: "sqlite_autoindex_User_2")
+  passwordHash                             String
+  pinHash                                  String?
+  role                                     String
+  register                                 String?
+  enabled                                  Boolean           @default(true)
+  AccountAudit_AccountAudit_targetIdToUser AccountAudit[]    @relation("AccountAudit_targetIdToUser")
+  AccountAudit_AccountAudit_actorIdToUser  AccountAudit[]    @relation("AccountAudit_actorIdToUser")
+  AuditLog                                 AuditLog[]
+  ManagerApproval                          ManagerApproval[]
+  Session                                  Session[]
+  Shift                                    Shift[]
+  Role                                     Role              @relation(fields: [role], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  UserStore                                UserStore[]
+}
+
+model AuditLog {
+  id       String  @id
+  employee String?
+  action   String
+  time     String
+  actorId  String?
+  User     User?   @relation(fields: [actorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Entry    Entry   @relation(fields: [id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([actorId, time], map: "AuditLog_actor")
+}
+
+model Category {
+  id      String    @id
+  Product Product[]
+}
+
+model Coupon {
+  code    String  @id
+  percent Int
+  expiry  String?
+  minimum Int     @default(0)
+}
+
+model Customer {
+  phone          String          @id
+  name           String
+  email          String?
+  birthday       String?
+  address        String?
+  consent        Boolean
+  LoyaltyAccount LoyaltyAccount?
+  Sale           Sale[]
+
+  @@index([name])
+}
+
+model GiftCard {
+  code                String                @id
+  balance             Int
+  expiry              String?
+  GiftCardTransaction GiftCardTransaction[]
+}
+
+model GiftCardTransaction {
+  id       String   @id
+  code     String
+  saleId   String?
+  delta    Int
+  Sale     Sale?    @relation(fields: [saleId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  GiftCard GiftCard @relation(fields: [code], references: [code], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model HeldSale {
+  id         String   @id
+  registerId String
+  snapshot   String
+  Register   Register @relation(fields: [registerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model Inventory {
+  productId     String          @id
+  storeId       String
+  units         Int
+  version       Int
+  Store         Store           @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Product       Product         @relation(fields: [productId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  StockMovement StockMovement[]
+}
+
+model LoyaltyAccount {
+  phone              String               @id
+  tier               String
+  points             Int
+  LoyaltyTier        LoyaltyTier          @relation(fields: [tier], references: [name], onDelete: NoAction, onUpdate: NoAction)
+  Customer           Customer             @relation(fields: [phone], references: [phone], onDelete: NoAction, onUpdate: NoAction)
+  LoyaltyTransaction LoyaltyTransaction[]
+  RewardRedemption   RewardRedemption[]
+}
+
+model LoyaltyTier {
+  name           String           @id
+  threshold      Int
+  multiplier     Int
+  LoyaltyAccount LoyaltyAccount[]
+}
+
+model LoyaltyTransaction {
+  id             String         @id
+  phone          String
+  saleId         String?
+  delta          Int
+  Sale           Sale?          @relation(fields: [saleId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  LoyaltyAccount LoyaltyAccount @relation(fields: [phone], references: [phone], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([phone], map: "LoyaltyTransaction_customer")
+}
+
+model ManagerApproval {
+  saleId     String  @id
+  employee   String
+  amount     Int
+  time       String
+  approverId String?
+  User       User?   @relation(fields: [approverId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Sale       Sale    @relation(fields: [saleId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model Payment {
+  id        String  @id
+  saleId    String
+  method    String
+  amount    Int
+  reference String? @unique(map: "sqlite_autoindex_Payment_2")
+  Sale      Sale    @relation(fields: [saleId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([saleId])
+}
+
+model PaymentAttempt {
+  id         String   @id
+  registerId String
+  amount     Int
+  status     String
+  reference  String?  @unique(map: "sqlite_autoindex_PaymentAttempt_2")
+  saleId     String?
+  Sale       Sale?    @relation(fields: [saleId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Register   Register @relation(fields: [registerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model Payout {
+  id                      String                    @id
+  shiftId                 String
+  employee                String?
+  amount                  Int
+  reason                  String
+  vendorId                String?
+  Vendor                  Vendor?                   @relation(fields: [vendorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Shift                   Shift                     @relation(fields: [shiftId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  VendorPaymentAllocation VendorPaymentAllocation[]
+}
+
+model Product {
+  id          String        @id
+  name        String
+  categoryId  String
+  vendorId    String?
+  hidden      Boolean
+  Inventory   Inventory?
+  Vendor      Vendor?       @relation(fields: [vendorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Category    Category      @relation(fields: [categoryId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ProductPack ProductPack[]
+  ProductTax  ProductTax?
+  SaleItem    SaleItem[]
+
+  @@index([name])
+  @@index([categoryId, hidden, name])
+}
+
+model ProductPack {
+  id        String     @id
+  productId String
+  barcode   String?    @unique(map: "sqlite_autoindex_ProductPack_2")
+  units     Int
+  price     Int
+  Product   Product    @relation(fields: [productId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  SaleItem  SaleItem[]
+
+  @@index([productId], map: "ProductPack_product")
+}
+
+model ProductTax {
+  productId String  @id
+  ruleId    String
+  TaxRule   TaxRule @relation(fields: [ruleId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Product   Product @relation(fields: [productId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model Receipt {
+  saleId   String @id
+  snapshot String
+  Sale     Sale   @relation(fields: [saleId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model Register {
+  id               String            @id
+  storeId          String
+  CartDraft        CartDraft?
+  HeldSale         HeldSale[]
+  PaymentAttempt   PaymentAttempt[]
+  Store            Store             @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  RegisterSettings RegisterSettings?
+  Session          Session[]
+  Shift            Shift[]
+  SyncEvent        SyncEvent[]
+}
+
+model Reward {
+  id               String             @id
+  name             String
+  cost             Int
+  RewardRedemption RewardRedemption[]
+}
+
+model RewardRedemption {
+  id             String         @id
+  phone          String
+  rewardId       String
+  time           String
+  Reward         Reward         @relation(fields: [rewardId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  LoyaltyAccount LoyaltyAccount @relation(fields: [phone], references: [phone], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model Role {
+  id   String @id
+  User User[]
+}
+
+model Sale {
+  id                  String                @id
+  shiftId             String
+  phone               String?
+  time                String
+  total               Int
+  GiftCardTransaction GiftCardTransaction[]
+  LoyaltyTransaction  LoyaltyTransaction[]
+  ManagerApproval     ManagerApproval?
+  Payment             Payment[]
+  PaymentAttempt      PaymentAttempt[]
+  Receipt             Receipt?
+  Customer            Customer?             @relation(fields: [phone], references: [phone], onDelete: NoAction, onUpdate: NoAction)
+  Shift               Shift                 @relation(fields: [shiftId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  SaleItem            SaleItem[]
+
+  @@index([time], map: "Sale_time")
+  @@index([phone, time], map: "Sale_customer_time")
+}
+
+model SaleItem {
+  id          String       @id
+  saleId      String
+  packId      String?
+  productId   String
+  qty         Int
+  price       Int
+  name        String
+  Product     Product      @relation(fields: [productId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ProductPack ProductPack? @relation(fields: [packId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Sale        Sale         @relation(fields: [saleId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([saleId])
+}
+
+model Shift {
+  id         String   @id
+  registerId String
+  employee   String?
+  opening    Int
+  time       String
+  closed     String?
+  expected   Int?
+  counted    Int?
+  operatorId String?
+  Payout     Payout[]
+  Sale       Sale[]
+  User       User?    @relation(fields: [operatorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Register   Register @relation(fields: [registerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model StockMovement {
+  id        String    @id
+  productId String
+  delta     Int
+  reason    String
+  time      String
+  Inventory Inventory @relation(fields: [productId], references: [productId], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([productId, time], map: "StockMovement_product")
+}
+
+model Store {
+  counters      Counter[]
+  id            String         @id
+  Inventory     Inventory[]
+  Register      Register[]
+  StoreSettings StoreSettings?
+  UserStore     UserStore[]
+}
+
+model StoreSettings {
+  storeId String @id
+  config  String
+  Store   Store  @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model SyncEvent {
+  acknowledgedAt DateTime?
+  id             String    @id
+  registerId     String
+  version        Int
+  Register       Register  @relation(fields: [registerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Entry          Entry     @relation(fields: [id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([acknowledgedAt, version])
+}
+
+model TaxRule {
+  id         String       @id
+  rate       Int
+  ProductTax ProductTax[]
+}
+
+model UserStore {
+  userId  String
+  storeId String
+  Store   Store  @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User    User   @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([userId, storeId])
+}
+
+model Vendor {
+  id         String       @id
+  name       String
+  contact    String
+  terms      String
+  Payout     Payout[]
+  Product    Product[]
+  VendorBill VendorBill[]
+}
+
+model VendorBill {
+  id                      String                    @id
+  vendorId                String
+  invoice                 String
+  amount                  Int
+  balance                 Int
+  due                     String
+  Vendor                  Vendor                    @relation(fields: [vendorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  VendorPaymentAllocation VendorPaymentAllocation[]
+
+  @@unique([vendorId, invoice], map: "sqlite_autoindex_VendorBill_2")
+}
+
+model VendorPaymentAllocation {
+  payoutId   String
+  billId     String
+  amount     Int
+  VendorBill VendorBill @relation(fields: [billId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Payout     Payout     @relation(fields: [payoutId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([payoutId, billId])
+}
+
+model AccountAudit {
+  id                               String @id
+  actorId                          String
+  targetId                         String
+  action                           String
+  time                             String
+  User_AccountAudit_targetIdToUser User   @relation("AccountAudit_targetIdToUser", fields: [targetId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User_AccountAudit_actorIdToUser  User   @relation("AccountAudit_actorIdToUser", fields: [actorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model CartDraft {
+  registerId String   @id
+  cart       String
+  updated    String
+  Register   Register @relation(fields: [registerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model RegisterSettings {
+  registerId String   @id
+  name       String
+  enabled    Boolean  @default(true)
+  Register   Register @relation(fields: [registerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model Session {
+  id         String   @id
+  userId     String
+  registerId String
+  opened     String
+  expires    String
+  closed     String?
+  Register   Register @relation(fields: [registerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User       User     @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model Counter {
+  id           String            @id
+  storeId      String
+  store        Store             @relation(fields: [storeId], references: [id])
+  registeredAt DateTime          @default(now())
+  commands     CommandMetadata[]
+
+  @@index([storeId])
+}
+
+model CommandMetadata {
+  id          String   @id
+  entry       Entry    @relation(fields: [id], references: [id])
+  counterId   String?
+  counter     Counter? @relation(fields: [counterId], references: [id])
+  requestHash String
+
+  @@index([counterId])
+}

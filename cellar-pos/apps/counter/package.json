@@ -1,0 +1,19 @@
+{
+  "name": "@cellar/counter",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "vite build ui --outDir ../../../dist/counter --emptyOutDir",
+    "start": "electron ../..",
+    "test": "electron ../../scripts/ui-smoke.cjs"
+  },
+  "dependencies": {
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "jsbarcode": "3.12.1"
+  },
+  "devDependencies": {
+    "vite": "6.3.6",
+    "electron": "38.7.2"
+  }
+}

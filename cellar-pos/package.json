@@ -1,0 +1,70 @@
+{
+  "name": "cellar-counter",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline-first desktop liquor store register",
+  "main": "apps/counter/desktop/main.cjs",
+  "scripts": {
+    "generate": "npm run generate:local && npm run generate:cloud",
+    "build": "npm run build --workspaces",
+    "setup": "npm run generate && npm run build",
+    "start": "electron .",
+    "cloud:init": "prisma migrate deploy --schema prisma/cloud",
+    "test": "node --test",
+    "dist:win": "npm run setup && electron-builder --win nsis",
+    "test:ui": "electron scripts/ui-smoke.cjs",
+    "generate:local": "prisma generate --schema prisma/local",
+    "generate:cloud": "prisma generate --schema prisma/cloud",
+    "start:counter": "npm run start",
+    "start:store": "npm run start -w @cellar/store-server",
+    "start:cloud": "npm run start -w @cellar/cloud-api",
+    "start:head-office": "npm run start -w @cellar/head-office"
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.0",
+    "dotenv": "16.6.1",
+    "express": "5.1.0",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "otpauth": "9.4.1",
+    "jsbarcode": "3.12.1"
+  },
+  "devDependencies": {
+    "prisma": "6.19.0",
+    "electron": "38.7.2",
+    "electron-builder": "26.0.12",
+    "vite": "6.3.6"
+  },
+  "build": {
+    "appId": "local.cellarcounter.desktop",
+    "productName": "Cellar Counter",
+    "asar": false,
+    "files": [
+      "apps/counter/desktop/**",
+      "apps/store-server/src/api.cjs",
+      "apps/store-server/src/routes.cjs",
+      "apps/store-server/src/catalog.cjs",
+      "apps/store-server/src/projection.cjs",
+      "apps/store-server/src/staff.cjs",
+      "apps/store-server/src/store.cjs",
+      "packages/shared/**",
+      "dist/counter/**",
+      "prisma/local/migrations/**",
+      "package.json",
+      "!**/.env*",
+      "generated/store-sqlite/**",
+      "generated/cloud-api/**"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": "nsis",
+      "signAndEditExecutable": false
+    }
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}

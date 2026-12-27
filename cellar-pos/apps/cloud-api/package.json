@@ -1,0 +1,19 @@
+{
+  "name": "@cellar/cloud-api",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "generate": "prisma generate --schema ../../prisma/cloud",
+    "build": "node --check main.cjs && node --check api.cjs",
+    "start": "node main.cjs",
+    "test": "node --test ../../test/cloud.test.cjs"
+  },
+  "dependencies": {
+    "express": "5.1.0",
+    "dotenv": "16.6.1",
+    "@prisma/client": "6.19.0"
+  },
+  "devDependencies": {
+    "prisma": "6.19.0"
+  }
+}

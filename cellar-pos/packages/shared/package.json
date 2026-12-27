@@ -1,0 +1,9 @@
+{
+  "name": "@cellar/shared",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node --check domain.cjs && node --check operations.cjs && node --check config.cjs && node --check reporting.cjs",
+    "test": "node --test ../../test/domain.test.cjs"
+  }
+}
