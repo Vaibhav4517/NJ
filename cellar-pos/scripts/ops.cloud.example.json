@@ -1,0 +1,74 @@
+{
+  "work": "D:/CellarOps/private",
+  "local": "D:/CellarOps/encrypted",
+  "offsite": "//backup-host/pos/cloud",
+  "minFreeMiB": 2048,
+  "staleMinutes": 5,
+  "errorThreshold": 3,
+  "keep": 24,
+  "offsiteKeep": 168,
+  "jobs": [
+    {
+      "name": "cloud-store1",
+      "type": "cloud",
+      "store": "store1",
+      "urlEnv": "BACKUP_STORE1_URL",
+      "minutes": 60
+    },
+    {
+      "name": "cloud-store2",
+      "type": "cloud",
+      "store": "store2",
+      "urlEnv": "BACKUP_STORE2_URL",
+      "minutes": 60
+    },
+    {
+      "name": "cloud-store3",
+      "type": "cloud",
+      "store": "store3",
+      "urlEnv": "BACKUP_STORE3_URL",
+      "minutes": 60
+    },
+    {
+      "name": "cloud-store4",
+      "type": "cloud",
+      "store": "store4",
+      "urlEnv": "BACKUP_STORE4_URL",
+      "minutes": 60
+    },
+    {
+      "name": "cloud-store5",
+      "type": "cloud",
+      "store": "store5",
+      "urlEnv": "BACKUP_STORE5_URL",
+      "minutes": 60
+    },
+    {
+      "name": "cloud-settings",
+      "type": "config",
+      "source": "C:/Cellar/apps/cloud-api/.env",
+      "minutes": 1440
+    },
+    {
+      "name": "office-accounts",
+      "type": "config",
+      "source": "C:/Cellar/apps/cloud-api/.dashboard-users.json",
+      "minutes": 1440
+    }
+  ],
+  "probes": [
+    {
+      "name": "cloud",
+      "service": "cloud",
+      "origin": "http://127.0.0.1:41800",
+      "tokenEnv": "CLOUD_REPORT_TOKEN",
+      "stores": [
+        "store1",
+        "store2",
+        "store3",
+        "store4",
+        "store5"
+      ]
+    }
+  ]
+}

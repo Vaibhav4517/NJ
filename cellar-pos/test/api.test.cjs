@@ -16,12 +16,14 @@ test("desktop HTTP session, till checkout, authorization and store isolation", a
   const secret = new Secret();
   process.env.ADMIN_PASSWORD = randomUUID();
   process.env.ADMIN_TOTP_SECRET = secret.base32;
+  const counterId = randomUUID();
   let cookie = "";
   const request = (route, body) =>
     fetch(service.origin + route, {
       method: body ? "POST" : "GET",
       headers: {
         "x-pos-session": service.token,
+        "x-counter-id": counterId,
         "Content-Type": "application/json",
         cookie,
       },
@@ -94,12 +96,17 @@ test("desktop HTTP session, till checkout, authorization and store isolation", a
       (await action("sale", { ...order, approvedBy: "manager" })).status,
       400,
     );
-    const approved = await action("sale", {
-      ...order,
-      manager: "manager",
-      pin: "123456",
-    });
-    assert.equal((await approved.json()).approvedBy, "manager");
+    const approval = {
+      id: randomUUID(),
+      data: { ...order, manager: "manager", pin: "123456" },
+    };
+    const approved = await Promise.all(
+      [1, 2].map(async () =>
+        (await request("/api/store1/R1/action/sale", approval)).json(),
+      ),
+    );
+    assert.equal(approved[0].approvedBy, "manager");
+    assert.deepEqual(approved[0], approved[1]);
     assert.equal((await request("/api/store2/R1/state")).status, 403);
     const attemptId = randomUUID(),
       amount = 319;
@@ -110,6 +117,10 @@ test("desktop HTTP session, till checkout, authorization and store isolation", a
         status,
         reference,
       });
+    assert.equal(
+      (await terminal("Approved", "4111-1111-1111-1111")).status,
+      400,
+    );
     assert.equal((await terminal("Pending")).status, 200);
     assert.equal((await terminal("Approved", "TERM-8")).status, 200);
     const tender = { method: "Card", amount, attemptId, reference: "TERM-8" };
@@ -118,6 +129,15 @@ test("desktop HTTP session, till checkout, authorization and store isolation", a
         await action("sale", {
           items: [{ id: "P1", qty: 1 }],
           payments: [tender],
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (
+        await action("sale", {
+          items: [{ id: "P11", qty: 1 }],
+          payments: [{ ...tender, attemptId: randomUUID() }],
         })
       ).status,
       400,

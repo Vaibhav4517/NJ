@@ -3,7 +3,9 @@ const fs = require("node:fs/promises"),
 const { PrismaClient: Cloud } = require("../generated/cloud-api");
 const { PrismaClient: Local } = require("../generated/store-sqlite");
 const { initial, apply } = require("../packages/shared/domain.cjs");
-require("dotenv").config();
+require("dotenv").config({
+  path: process.env.LEGACY_RESTORE_ENV || ".env.restore",
+});
 async function main() {
   const [store, destination] = process.argv.slice(2);
   if (!["store1", "store2"].includes(store) || !destination)
@@ -63,4 +65,3 @@ main().catch((err) => {
   console.error(err.message);
   process.exitCode = 1;
 });
-

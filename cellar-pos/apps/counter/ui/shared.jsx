@@ -4,24 +4,35 @@ export const money = (n) =>
   (n / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
 export const stamp = (t) => new Date(t).toLocaleString();
 export const cents = (v) => Math.round(Number(v) * 100);
-export function Label({ p }) {
+export function Label({ p, fields }) {
   const ref = useRef();
   useEffect(() => {
-    JsBarcode(
-      ref.current,
-      p.barcode ?? p.packs?.[0]?.barcode ?? "010" + p.code,
-      {
-        format: "CODE128",
+    if (fields.Barcode)
+      JsBarcode(ref.current, p.barcode, {
+        format: /^[0-9A-Z.-]+$/.test(p.barcode) ? "CODE39" : "CODE128",
         width: 2,
-        height: 46,
-      },
-    );
-  }, [p]);
+        height: 48,
+        margin: 4,
+        displayValue: false,
+      });
+  }, [p.barcode, fields.Barcode]);
   return (
     <article className="label">
-      <b>{p.name}</b>
-      <strong>{money(p.price)}</strong>
-      <svg ref={ref} />
+      {fields.Name && <b>{p.name}</b>}
+      {fields.Size && (
+        <span>
+          {[p.size, p.container, p.units > 1 ? p.units + "-pack" : "Single"]
+            .filter(Boolean)
+            .join(" ")}
+        </span>
+      )}
+      {fields.Price && <strong>{money(p.price)}</strong>}
+      {fields.Barcode && (
+        <>
+          <svg ref={ref} />
+          <small>{p.barcode}</small>
+        </>
+      )}
     </article>
   );
 }
@@ -30,12 +41,13 @@ export function Receipt({ sale }) {
     <article className="receipt print">
       <small>{sale.header ?? "Cellar Counter"}</small>
       <h2>Sales receipt</h2>
+      {sale.isolated && <strong>Isolated cash sale</strong>}
       <p>
         {stamp(sale.time)} · {sale.register}
       </p>
       <p>Receipt {sale.id}</p>
       {sale.items.map((i) => (
-        <div className="row" key={i.id}>
+        <div className="row" key={JSON.stringify([i.id, i.barcode])}>
           <span>
             {i.qty} × {i.name}
           </span>
@@ -106,19 +118,34 @@ export function Sheet({ title, close, children }) {
   );
 }
 export async function api(path, body) {
-  const response = await fetch(
-    path,
-    body === undefined
-      ? {}
-      : {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        },
-  );
+  let response, data;
+  try {
+    response = await fetch(path, {
+      signal: AbortSignal.timeout(15000),
+      cache: "no-store",
+      ...(body === undefined
+        ? {}
+        : {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+    });
+    data = await response.json();
+  } catch {
+    window.dispatchEvent(new Event("store-unavailable"));
+    throw Object.assign(
+      Error("Store connection interrupted. Checkout is unavailable."),
+      { status: 503 },
+    );
+  }
   if (response.status === 401)
     window.dispatchEvent(new Event("session-expired"));
-  const data = await response.json();
-  if (!response.ok) throw Error(data.error || "Request failed");
+  if (response.status >= 502)
+    window.dispatchEvent(new Event("store-unavailable"));
+  if (!response.ok)
+    throw Object.assign(Error(data.error || "Request failed"), {
+      status: response.status,
+    });
   return data;
 }

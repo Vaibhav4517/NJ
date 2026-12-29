@@ -5,10 +5,31 @@ export function Login({ onLogin }) {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const [config, setConfig] = useState(null);
+  const [connectionError, setConnectionError] = useState("");
   useEffect(() => {
-    api("/api/config")
-      .then(setConfig)
-      .catch((e) => setError(e.message));
+    let stopped = false,
+      timer;
+    async function connect() {
+      try {
+        const current = await api("/api/config");
+        if (!stopped) {
+          setConfig(current);
+          setConnectionError("");
+        }
+      } catch (e) {
+        if (!stopped) {
+          setConfig(null);
+          setConnectionError(e.message + " Retrying automatically.");
+        }
+      } finally {
+        if (!stopped) timer = setTimeout(connect, 4000);
+      }
+    }
+    connect();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, []);
   return (
     <main className="signin">
@@ -16,6 +37,8 @@ export function Login({ onLogin }) {
         className="panel"
         onSubmit={async (e) => {
           e.preventDefault();
+          if (busy || !config || connectionError) return;
+          setError("");
           setBusy(true);
           try {
             onLogin(
@@ -25,13 +48,20 @@ export function Login({ onLogin }) {
               ),
             );
           } catch (err) {
-            setError(err.message);
+            if (!err.status || err.status >= 502)
+              setConnectionError(err.message);
+            else setError(err.message);
           } finally {
             setBusy(false);
           }
         }}
       >
         <h1>Open register</h1>
+        <small role="status">
+          {config && !connectionError
+            ? "Store server connected"
+            : "Connecting to store server..."}
+        </small>
         <label>
           Store
           <select name="store">
@@ -68,8 +98,13 @@ export function Login({ onLogin }) {
           inputMode="numeric"
           autoComplete="one-time-code"
         />
-        {error && <p role="alert">{error}</p>}
-        <button className="primary" disabled={busy || !config}>
+        {(connectionError || error) && (
+          <p role="alert">{connectionError || error}</p>
+        )}
+        <button
+          className="primary"
+          disabled={busy || !config || !!connectionError}
+        >
           Sign in
         </button>
       </form>
@@ -94,6 +129,13 @@ export function Staff() {
   return (
     <section>
       <h2>Employees</h2>
+      <p>
+        Saving renews local access for 30 days and signs the employee out on all
+        counters. Disable an account to revoke access.
+      </p>
+      {user.validUntil && (
+        <p>Access expires {new Date(user.validUntil).toLocaleString()}</p>
+      )}
       <div className="chips">
         {users
           .filter((u) => u.role !== "Admin")

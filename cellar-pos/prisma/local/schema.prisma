@@ -101,12 +101,13 @@ model HeldSale {
 }
 
 model Inventory {
-  productId     String          @id
+  allocations   StockAllocation[]
+  productId     String            @id
   storeId       String
   units         Int
   version       Int
-  Store         Store           @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  Product       Product         @relation(fields: [productId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Store         Store             @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Product       Product           @relation(fields: [productId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   StockMovement StockMovement[]
 }
 
@@ -336,12 +337,13 @@ model StoreSettings {
 }
 
 model SyncEvent {
+  deliveries     SyncDelivery[]
   acknowledgedAt DateTime?
-  id             String    @id
+  id             String         @id
   registerId     String
   version        Int
-  Register       Register  @relation(fields: [registerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  Entry          Entry     @relation(fields: [id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Register       Register       @relation(fields: [registerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Entry          Entry          @relation(fields: [id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@index([acknowledgedAt, version])
 }
@@ -352,11 +354,33 @@ model TaxRule {
   ProductTax ProductTax[]
 }
 
+model SecurityEvent {
+  id         String  @id
+  employee   String?
+  actorId    String?
+  action     String
+  registerId String
+  time       String
+
+  @@index([time], map: "SecurityEvent_time")
+}
+
+model AccessGrant {
+  userId     String
+  storeId    String
+  validUntil String
+  lastStep   Int       @default(-1)
+  membership UserStore @relation(fields: [userId, storeId], references: [userId, storeId], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([userId, storeId])
+}
+
 model UserStore {
+  grant   AccessGrant?
   userId  String
   storeId String
-  Store   Store  @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  User    User   @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Store   Store        @relation(fields: [storeId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User    User         @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@id([userId, storeId])
 }
@@ -419,22 +443,79 @@ model RegisterSettings {
 }
 
 model Session {
-  id         String   @id
-  userId     String
+  allocationOperator AllocationOperator?
+  id                 String              @id
+  userId             String
+  registerId         String
+  opened             String
+  expires            String
+  closed             String?
+  Register           Register            @relation(fields: [registerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  User               User                @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model AllocationDevice {
+  counterId   String               @id
+  counter     Counter              @relation(fields: [counterId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  fingerprint String               @unique
+  registerId  String
+  frozen      Int                  @default(0)
+  lots        StockAllocation[]
+  operators   AllocationOperator[]
+}
+
+model AllocationOperator {
+  sessionId String           @id
+  session   Session          @relation(fields: [sessionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  counterId String
+  device    AllocationDevice @relation(fields: [counterId], references: [counterId], onDelete: NoAction, onUpdate: NoAction)
+  username  String
+}
+
+model StockAllocation {
+  id         String           @id
+  counterId  String
+  device     AllocationDevice @relation(fields: [counterId], references: [counterId], onDelete: NoAction, onUpdate: NoAction)
+  productId  String
+  inventory  Inventory        @relation(fields: [productId], references: [productId], onDelete: NoAction, onUpdate: NoAction)
   registerId String
-  opened     String
-  expires    String
-  closed     String?
-  Register   Register @relation(fields: [registerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  User       User     @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  shiftId    String
+  issued     Int
+  remaining  Int
+  terms      String
+  created    String
+
+  @@index([productId, remaining], map: "ReservedProduct")
+}
+
+model AllocationAction {
+  id        String @id
+  counterId String
+  actor     String
+  kind      String
+  body      String
+  created   String
+}
+
+model AllocationReview {
+  id         String  @id
+  counterId  String
+  body       String
+  reason     String
+  created    String
+  resolution String?
+  reviewer   String?
+
+  @@index([resolution, created], map: "OpenAllocationReviews")
 }
 
 model Counter {
-  id           String            @id
-  storeId      String
-  store        Store             @relation(fields: [storeId], references: [id])
-  registeredAt DateTime          @default(now())
-  commands     CommandMetadata[]
+  allocationDevice AllocationDevice?
+  id               String            @id
+  storeId          String
+  store            Store             @relation(fields: [storeId], references: [id])
+  registeredAt     DateTime          @default(now())
+  commands         CommandMetadata[]
 
   @@index([storeId])
 }
@@ -447,4 +528,41 @@ model CommandMetadata {
   requestHash String
 
   @@index([counterId])
+}
+
+model SyncDelivery {
+  id             String    @id
+  parentId       String
+  parent         SyncEvent @relation(fields: [parentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sequence       Int
+  position       Int
+  body           String
+  acknowledgedAt String?
+  outcome        String?
+
+  @@unique([sequence, position])
+  @@index([acknowledgedAt, sequence, position])
+  @@index([parentId])
+}
+
+model SyncProgress {
+  paused      Boolean @default(false)
+  direction   String  @id
+  failures    Int     @default(0)
+  retryAt     String?
+  problem     String?
+  eventId     String?
+  lastSuccess String?
+}
+
+model ReceivedUpdate {
+  cursor     Int     @id
+  id         String  @unique
+  kind       String
+  status     String
+  detail     String?
+  body       String
+  receivedAt String
+  resolvedBy String?
+  resolvedAt String?
 }

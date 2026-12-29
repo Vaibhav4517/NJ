@@ -35,6 +35,10 @@ async function main() {
     host: process.env.STORE_HOST,
     port,
     dist: null,
+    sync: require("./sync.cjs").configuration(
+      process.env.SYNC_CLOUD_URL,
+      process.env.SYNC_STORE_TOKEN,
+    ),
     accessToken: requireSecret(
       process.env.STORE_ACCESS_TOKEN,
       "STORE_ACCESS_TOKEN",
@@ -43,11 +47,17 @@ async function main() {
   const { address, port: boundPort } = server.address;
   console.log(`Store API listening on ${address} port ${boundPort}`);
   if (address === "0.0.0.0") {
-    console.log("All IPv4 interfaces enabled. Other counters can use a LAN address below.");
-    for (const [name, interfaces] of Object.entries(require("node:os").networkInterfaces())) {
+    console.log(
+      "All IPv4 interfaces enabled. Other counters can use a LAN address below.",
+    );
+    for (const [name, interfaces] of Object.entries(
+      require("node:os").networkInterfaces(),
+    )) {
       for (const network of interfaces ?? []) {
         if (network.family === "IPv4" && !network.internal)
-          console.log(`${name}  COUNTER_STORE_URL=http://${network.address}:${boundPort}`);
+          console.log(
+            `${name}  COUNTER_STORE_URL=http://${network.address}:${boundPort}`,
+          );
       }
     }
   }

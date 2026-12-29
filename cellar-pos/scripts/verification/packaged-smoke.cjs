@@ -22,7 +22,7 @@ async function main() {
   delete env.ELECTRON_RUN_AS_NODE;
   const exe = path.resolve(
     __dirname,
-    process.env.POS_PACKAGED_EXE || "../release/win-unpacked/Cellar Counter.exe",
+    process.env.POS_PACKAGED_EXE || "../../release/win-unpacked/Cellar Counter.exe",
   );
   const child = spawn(
     exe,

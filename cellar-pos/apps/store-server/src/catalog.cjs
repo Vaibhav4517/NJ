@@ -59,6 +59,7 @@ function statePage(store, query, role, register) {
     query.profile,
   ]);
   return {
+    catalogRevision: store.writer + "/" + store.seq,
     products,
     productIds: visible.map((p) => p.id),
     categories,
@@ -71,7 +72,12 @@ function statePage(store, query, role, register) {
     customerCount: customers.length,
     coupons: s.coupons,
     settings: s.settings,
-    shifts: s.shifts,
+    shifts: manager ? s.shifts : { [register]: s.shifts[register] },
+    refunded: manager
+      ? s.payouts
+          .filter((p) => p.saleId && p.shift === s.shifts[register]?.id)
+          .map((p) => p.saleId)
+      : [],
     rewards: s.rewards,
     holds: Object.fromEntries(
       Object.entries(s.holds).filter(([, h]) => h.register === register),
@@ -91,9 +97,6 @@ function statePage(store, query, role, register) {
     saleCount: manager ? s.sales.length : null,
     role,
     admin: role === "Admin",
-    sync: store.status,
-    pending: store.seq - store.sent,
-    paused: store.paused.has(register),
   };
 }
 module.exports = { statePage };

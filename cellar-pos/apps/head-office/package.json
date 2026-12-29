@@ -5,7 +5,7 @@
   "scripts": {
     "build": "vite build --configLoader runner --outDir ../../dist/head-office --emptyOutDir",
     "start": "vite --configLoader runner",
-    "test": "node --test ../../test/cloud.test.cjs"
+    "test": "node --test ../../test/cloud.test.cjs ../../test/dashboard.test.cjs"
   },
   "dependencies": {
     "react": "19.1.1",

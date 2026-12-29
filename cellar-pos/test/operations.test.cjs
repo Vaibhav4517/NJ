@@ -9,7 +9,11 @@ const fs = require("node:fs/promises"),
 test("packs, tenders, immutable receipts, loyalty, invoices and rollback against SQLite", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "counter-accept-"));
   const store = await new Store("store1", dir).init();
-  const act = (k, b, id = randomUUID()) => store.command(id, k, b, "R1");
+  const counter = await store.db.counter.create({
+    data: { id: randomUUID(), storeId: store.key },
+  });
+  const act = (k, b, id = randomUUID()) =>
+    store.command(id, k, b, "R1", counter.id);
   try {
     await act("open", { opening: 10000 });
     const product = {
@@ -44,12 +48,22 @@ test("packs, tenders, immutable receipts, loyalty, invoices and rollback against
       /balance/,
     );
     await assert.rejects(act("sale", { ...cart, method: "Card" }));
+    const attemptId = randomUUID();
+    await store.db.paymentAttempt.create({
+      data: {
+        id: attemptId,
+        registerId: "R1",
+        amount: 1000,
+        status: "Approved",
+        reference: "OK-451",
+      },
+    });
     const key = randomUUID(),
       order = {
         ...cart,
         payments: [
           { method: "Gift", amount: 300, code: "STORE-GIFT" },
-          { method: "Card", amount: 1000, reference: "OK-451" },
+          { method: "Card", attemptId, amount: 1000, reference: "OK-451" },
           { method: "Cash", amount: 400, received: 1000 },
         ],
       };
@@ -88,7 +102,22 @@ test("packs, tenders, immutable receipts, loyalty, invoices and rollback against
     await assert.rejects(
       act("payout", { bill: bill.id, amount: 3000, reason: "Invoice T1" }),
     );
-    const before = await store.db.entry.count();
+    const counts = () =>
+      Promise.all(
+        [
+          "entry",
+          "sale",
+          "saleItem",
+          "payment",
+          "receipt",
+          "stockMovement",
+          "syncEvent",
+          "syncDelivery",
+          "auditLog",
+          "commandMetadata",
+        ].map((table) => store.db[table].count()),
+      );
+    const before = await counts();
     await store.db.$executeRawUnsafe(
       "CREATE TRIGGER reject_receipt BEFORE INSERT ON Receipt BEGIN SELECT RAISE(ABORT,'injected test failure'); END",
     );
@@ -98,8 +127,26 @@ test("packs, tenders, immutable receipts, loyalty, invoices and rollback against
         method: "Cash",
         received: 500,
       }),
+      /injected test failure/,
     );
-    assert.equal(await store.db.entry.count(), before);
+    assert.deepEqual(await counts(), before);
+    assert.equal(store.state.products[p.id].stock, 6);
+    await assert.rejects(
+      store.db.receipt.update({
+        where: { saleId: sale.id },
+        data: { snapshot: "{}" },
+      }),
+    );
+    assert.deepEqual(
+      JSON.parse(
+        (
+          await store.db.receipt.findUnique({
+            where: { saleId: sale.id },
+          })
+        ).snapshot,
+      ),
+      sale,
+    );
     assert.equal(
       (await store.db.inventory.findUnique({ where: { productId: p.id } }))
         .units,

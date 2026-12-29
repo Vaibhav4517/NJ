@@ -8,7 +8,6 @@ import {
   Input,
   Check,
   Sheet,
-  Label,
   Receipt,
 } from "./shared";
 import "./style.css";
@@ -20,19 +19,10 @@ import {
   RegisterSettings,
   GiftLedger,
 } from "./office";
+import { Allocations } from "./allocations";
 import { Checkout } from "./checkout";
 import { Login, Staff } from "./staff";
-const packs = (p) =>
-  p.packs ??
-  [
-    ["010", 1],
-    ["020", 6],
-    ["030", 12],
-  ].map(([prefix, units]) => ({
-    barcode: prefix + p.code,
-    units,
-    price: p.price * units,
-  }));
+import { packs, packName, PackEditor, LabelSheet } from "./packs";
 const price = (p, line) =>
   !p
     ? 0
@@ -99,52 +89,78 @@ function App() {
 function Counter({ store, reg, identity, logout }) {
   const base = "/api/" + store + "/" + reg,
     draftKey = "cart/" + store + "/" + reg;
-  const [s, state] = useState(null),
+  const [live, state] = useState(null),
     [page, go] = useState("Register"),
     [modal, open] = useState(""),
     [detail, setDetail] = useState(null);
   const [err, error] = useState(""),
     [busy, setBusy] = useState(false),
     lock = useRef(false);
+  const [ageChecked, setAgeChecked] = useState(false);
   const [cart, setCart] = useState(
     () => JSON.parse(localStorage.getItem(draftKey) || "null") || empty(),
   );
+  useEffect(() => {
+    if (!cart.items.length) setAgeChecked(false);
+  }, [cart.items]);
   const [draftReady, ready] = useState(false),
     draftWrites = useRef(Promise.resolve());
+  const [connectionError, setConnectionError] = useState("");
+  const [connected, setConnected] = useState(false);
+  const attemptKey = draftKey + "/attempt";
+  const [pending, setPending] = useState(() =>
+    JSON.parse(localStorage.getItem(attemptKey) || "null"),
+  );
+  useEffect(() => {
+    const lost = () => {
+      setConnected(false);
+      setConnectionError(
+        "Checkout unavailable. Reconnecting to the store server...",
+      );
+    };
+    window.addEventListener("store-unavailable", lost);
+    return () => window.removeEventListener("store-unavailable", lost);
+  }, []);
   useEffect(() => {
     let active = true;
-    (async () => {
-      const attempt = JSON.parse(
-        localStorage.getItem(draftKey + "/attempt") || "null",
-      );
-      if (attempt) {
-        const receipt = await api(base + "/completed/" + attempt.id);
-        if (receipt && active) {
-          localStorage.setItem(draftKey, JSON.stringify(empty()));
-          localStorage.removeItem(draftKey + "/attempt");
-          setCart(empty());
-          setPhone("");
-          setCoupon("");
-          setDetail(receipt);
-          open("Receipt");
-          return null;
-        }
+    if (draftReady) return;
+    if (pending || (!identity.deviceCache && localStorage.getItem(draftKey))) {
+      ready(true);
+      return;
+    }
+    if (!connected || draftReady) return;
+    async function restore() {
+      const device = identity.deviceCache
+        ? await api(base + "/device/draft")
+        : null;
+      if (!active) return;
+      if (device?.attempt) {
+        localStorage.setItem(attemptKey, JSON.stringify(device.attempt));
+        setPending(device.attempt);
       }
-      return api(base + "/draft");
-    })()
+      if (localStorage.getItem(draftKey)) return null;
+      return device?.cart ?? (await api(base + "/draft"));
+    }
+    restore()
       .then((saved) => {
-        if (active && saved && !localStorage.getItem(draftKey)) {
+        if (!active) return;
+        if (saved) {
           setCart({ ...empty(), ...saved });
           setPhone(saved.phone ?? "");
           setCoupon(saved.coupon ?? "");
         }
+        ready(true);
       })
-      .catch((e) => error(e.message))
-      .finally(() => active && ready(true));
+      .catch((e) => {
+        if (active) {
+          error(e.message);
+          setConnected(false);
+        }
+      });
     return () => {
       active = false;
     };
-  }, [base]);
+  }, [base, connected, draftReady, pending]);
   const [q, search] = useState(""),
     [group, filter] = useState("All"),
     [mode, setMode] = useState("All"),
@@ -164,6 +180,7 @@ function Counter({ store, reg, identity, logout }) {
 
   const change = (v) => setCart((c) => ({ ...c, ...v }));
   const reset = () => {
+    setAgeChecked(false);
     setCart(empty());
     setPhone("");
     setCoupon("");
@@ -178,11 +195,19 @@ function Counter({ store, reg, identity, logout }) {
     maxPrice,
   ]);
   useEffect(() => setOffset(0), [filters]);
+  const [cached, setCached] = useState(null);
+  const [cacheFailed, setCacheFailed] = useState(false);
+  const useLocal =
+    identity.deviceCache &&
+    live?.cache?.revision &&
+    (!connected || !live.cache.stale) &&
+    !cacheFailed &&
+    ["Products", "Register"].includes(page);
   const stateURL =
     base +
     "/state?" +
     new URLSearchParams({
-      q,
+      q: useLocal ? "" : q,
       group,
       sort,
       page,
@@ -194,31 +219,83 @@ function Counter({ store, reg, identity, logout }) {
       phone: phone.replace(/\D/g, ""),
       profile: detail?.phone || cart.phone || "",
     });
+  const localParams = new URLSearchParams(stateURL.split("?")[1]);
+  localParams.set("q", q);
+  const localURL = base + "/device/search?" + localParams;
+  useEffect(() => {
+    if (!useLocal) return;
+    let active = true;
+    api(localURL)
+      .then((data) => {
+        if (active) setCached({ ...data, url: localURL });
+      })
+      .catch(() => {
+        if (active) setCacheFailed(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [useLocal, localURL, live?.cache?.revision, connected]);
+  const displayingLocal =
+    useLocal &&
+    cached?.url === localURL &&
+    cached.cache.revision === live.cache.revision;
+  const s = displayingLocal
+    ? {
+        ...live,
+        products: { ...live.products, ...cached.products },
+        productIds: cached.productIds,
+        totalMatches: cached.totalMatches,
+      }
+    : live;
   const refresh = async () => state(await api(stateURL));
   useEffect(() => {
     let active = true;
+    let timer;
     async function poll() {
       try {
         const data = await api(stateURL);
-        if (active) state(data);
+        if (active) {
+          state(data);
+          setConnectionError("");
+          setConnected(true);
+        }
       } catch (e) {
-        if (active) error(e.message);
+        if (active) {
+          setConnected(false);
+          setConnectionError(e.message);
+          if (identity.deviceCache) {
+            const isolation = await api(base + "/device/isolation").catch(
+              () => null,
+            );
+            if (active && isolation)
+              state((current) =>
+                current ? { ...current, isolation } : current,
+              );
+          }
+        }
+      } finally {
+        if (active) timer = setTimeout(poll, 3000);
       }
     }
     poll();
-    const t = setInterval(poll, 4000);
     return () => {
       active = false;
-      clearInterval(t);
+      clearTimeout(timer);
     };
   }, [stateURL]);
   useEffect(() => {
-    if (!draftReady) return;
+    if (!draftReady || pending) return;
     localStorage.setItem(draftKey, JSON.stringify(cart));
     draftWrites.current = draftWrites.current
-      .then(() => api(base + "/draft", cart))
-      .catch((e) => error(e.message));
-  }, [cart, draftKey, draftReady]);
+      .then(async () => {
+        if (identity.deviceCache) await api(base + "/device/draft", cart);
+        if (connected) await api(base + "/draft", cart);
+      })
+      .catch((e) => {
+        if (e.status < 502) error(e.message);
+      });
+  }, [cart, draftKey, draftReady, connected, pending]);
   useEffect(() => {
     localStorage.setItem("appearance", JSON.stringify(appearance));
     Object.assign(document.documentElement.dataset, {
@@ -237,7 +314,8 @@ function Counter({ store, reg, identity, logout }) {
       await fn();
       await refresh();
     } catch (e) {
-      error(e.message);
+      if (!e.status || e.status < 502) error(e.message);
+      else setConnectionError(e.message);
     } finally {
       lock.current = false;
       setBusy(false);
@@ -245,8 +323,52 @@ function Counter({ store, reg, identity, logout }) {
   }
   const act = (kind, data, id = crypto.randomUUID()) =>
     api(base + "/action/" + kind, { id, data });
+  function finishSale(receipt) {
+    localStorage.setItem(draftKey, JSON.stringify(empty()));
+    localStorage.removeItem(attemptKey);
+    setPending(null);
+    reset();
+    show("Receipt", receipt);
+  }
+  // An interrupted request may already have committed. Never re-quote or
+  // replace its UUID while the result is unknown.
+  useEffect(() => {
+    if (!pending || !connected || busy) return;
+    let active = true;
+    api(base + "/completed/" + pending.id)
+      .then((receipt) => {
+        if (active && receipt && !lock.current) finishSale(receipt);
+      })
+      .catch((e) => {
+        if (active && e.status < 502) error(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [connected, pending, busy, base]);
+
+  function sendSale(attempt, pin) {
+    if (!connected || lock.current) return;
+    return work(async () => {
+      await draftWrites.current;
+      localStorage.setItem(attemptKey, JSON.stringify(attempt));
+      setPending(attempt);
+      try {
+        const data = JSON.parse(attempt.signature);
+        const receipt = await act("sale", { ...data, pin }, attempt.id);
+        finishSale(receipt);
+      } catch (e) {
+        // A validation rejection is definitive. Transport failures are not.
+        if (e.status === 400) {
+          localStorage.removeItem(attemptKey);
+          setPending(null);
+        } else open("");
+        throw e;
+      }
+    });
+  }
   const close = () => {
-    if (!lock.current) {
+    if (!lock.current || modal === "Receipt") {
       open("");
       error("");
     }
@@ -266,7 +388,37 @@ function Counter({ store, reg, identity, logout }) {
     setMode("All");
     error("");
   }
+  function selectPack(line, barcode) {
+    const product = s.products[line.id];
+    const rest = cart.items.filter((x) => x !== line);
+    const target = rest.find(
+      (x) => x.id === line.id && (x.barcode ?? "") === barcode,
+    );
+    const updated = target
+      ? rest.map((x) => (x === target ? { ...x, qty: x.qty + line.qty } : x))
+      : cart.items.map((x) =>
+          x === line ? { ...x, barcode: barcode || null } : x,
+        );
+    const units = updated
+      .filter((x) => x.id === line.id)
+      .reduce(
+        (sum, x) =>
+          sum +
+          x.qty *
+            (packs(product).find((k) => k.barcode === x.barcode)?.units ?? 1),
+        0,
+      );
+    if (
+      (connected && units > product.stock - (s.reserved?.[product.id] || 0)) ||
+      (target?.qty ?? 0) + line.qty > 9999
+    )
+      return error("Insufficient units for this pack or quantity.");
+    error("");
+    change({ items: updated });
+  }
   function add(p, pack) {
+    if (!p) return;
+    pack ??= packs(p).find((k) => k.units === 1 && k.price === p.price);
     const barcode = pack?.barcode ?? null;
     const units = cart.items
       .filter((i) => i.id === p.id)
@@ -276,7 +428,10 @@ function Counter({ store, reg, identity, logout }) {
           i.qty * (packs(p).find((k) => k.barcode === i.barcode)?.units ?? 1),
         0,
       );
-    if (units + (pack?.units ?? 1) > p.stock) {
+    if (
+      connected &&
+      units + (pack?.units ?? 1) > p.stock - (s.reserved?.[p.id] || 0)
+    ) {
       error("Insufficient stock for " + p.name);
       return;
     }
@@ -297,13 +452,21 @@ function Counter({ store, reg, identity, logout }) {
     });
   }
   function pay() {
-    if (cart.items.length) {
+    if (connected && !pending && !lock.current && cart.items.length) {
       show("Payment");
     }
   }
   useEffect(() => {
     const f = (e) => {
-      if (!modal && page === "Register" && ["F2", "F12"].includes(e.key)) {
+      if (
+        connected &&
+        draftReady &&
+        !lock.current &&
+        !pending &&
+        !modal &&
+        page === "Register" &&
+        ["F2", "F12"].includes(e.key)
+      ) {
         e.preventDefault();
         if (e.key === "F2") hold();
         else pay();
@@ -316,9 +479,71 @@ function Counter({ store, reg, identity, logout }) {
     return (
       <main>
         <h1>Opening register…</h1>
-        <p>{err}</p>
+        <p>{connectionError || err}</p>
       </main>
     );
+  const outage = !connected && (
+    <p role="alert" className="error">
+      {s.isolation?.lots.some((l) => l.available)
+        ? "Isolated mode. Use Allocated cash for reserved units only."
+        : "Store server disconnected. Checkout unavailable."}{" "}
+      Cached stock is stale. Normal cart saved. Reconnecting automatically.
+    </p>
+  );
+  if (pending) {
+    const saved = JSON.parse(pending.signature);
+    const otherStaff = pending.user && pending.user !== identity.username;
+    return (
+      <main className="signin">
+        <form
+          className="panel"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!otherStaff)
+              sendSale(
+                pending,
+                new FormData(e.currentTarget).get("pin") || undefined,
+              );
+          }}
+        >
+          <h1>{busy ? "Processing sale..." : "Confirm checkout"}</h1>
+          {outage}
+          <p>
+            {store} / {reg} / {money(saved.expectedTotal)}
+          </p>
+          <p>
+            Do not collect payment again. The counter checks for a receipt when
+            it reconnects.
+          </p>
+
+          {connected && err && (
+            <p className="error" role="alert">
+              {err}
+            </p>
+          )}
+          {otherStaff ? (
+            <button type="button" onClick={() => work(logout)}>
+              Sign in as {pending.user}
+            </button>
+          ) : (
+            <>
+              {saved.manager && (
+                <Input
+                  label="Manager PIN"
+                  type="password"
+                  name="pin"
+                  required
+                />
+              )}
+              <button className="primary" disabled={busy || !connected}>
+                Retry same sale
+              </button>
+            </>
+          )}
+        </form>
+      </main>
+    );
+  }
   const list = s.productIds.map((id) => s.products[id]).filter(Boolean),
     groups = s.categories,
     shift = s.shifts[reg];
@@ -383,7 +608,19 @@ function Counter({ store, reg, identity, logout }) {
   async function scan(e) {
     if (e.key !== "Enter") return;
     try {
-      const pack = await api(base + "/barcode/" + encodeURIComponent(q));
+      const code = encodeURIComponent(q);
+      const local = identity.deviceCache
+        ? await api(base + "/device/barcode/" + code)
+        : null;
+      const fresh =
+        local &&
+        !local.cache.stale &&
+        !live.cache?.stale &&
+        local.cache.revision === live.cache?.revision;
+      const pack =
+        (fresh || !connected) && local?.pack
+          ? local.pack
+          : await api(base + "/barcode/" + code);
       state((prev) => ({
         ...prev,
         products: { ...prev.products, [pack.id]: pack.product },
@@ -391,7 +628,8 @@ function Counter({ store, reg, identity, logout }) {
       add(pack.product, pack);
       search("");
     } catch (e) {
-      if (list.length === 1) add(list[0]);
+      if (e.status === 404 && list.length === 1 && !/^\d+$/.test(q))
+        add(list[0]);
       else error(e.message);
     }
   }
@@ -463,10 +701,44 @@ function Counter({ store, reg, identity, logout }) {
               </button>
             ))}
         </nav>
-        <small>
-          {s.paused ? "Offline test" : s.sync}
+        <small role="status">
+          <strong>Store server</strong>
           <br />
-          {s.pending} queued entries
+          {connected ? "Connected" : "Disconnected"}
+          <br />
+          {identity.deviceCache && (
+            <>
+              <strong>Product cache</strong>
+              <br />
+              {!connected ||
+              cacheFailed ||
+              !live.cache?.lastSuccess ||
+              live.cache.stale ||
+              Date.now() - live.cache.lastSuccess > 30000
+                ? "Stale"
+                : "Current"}
+              {live.cache?.lastSuccess > 0 && (
+                <>
+                  <br />
+                  {new Date(live.cache.lastSuccess).toLocaleTimeString()}
+                </>
+              )}
+              <br />
+            </>
+          )}
+          <strong>Cloud sync</strong>
+          <br />
+          {!connected ? "Unknown" : s.paused ? "Paused" : s.sync}
+          {connected && (
+            <>
+              <br />
+              {s.pending} pending events
+              <br />
+              Last upload {s.lastSync ? stamp(s.lastSync) : "None"}
+              <br />
+              Last check {s.lastDownload ? stamp(s.lastDownload) : "None"}
+            </>
+          )}
         </small>
       </aside>
       <main>
@@ -488,12 +760,76 @@ function Counter({ store, reg, identity, logout }) {
                   work(() => api(base + "/offline", { pause: !s.paused }))
                 }
               >
-                {s.paused ? "Resume sync" : "Test offline"}
+                {s.paused ? "Resume sync" : "Pause sync"}
               </button>
             )}
           </div>
         </header>
-        {!modal && errBox}
+        {!modal && (outage || errBox)}
+        {s.isolation && (
+          <div className="tools">
+            <button
+              className={connected ? "" : "primary"}
+              onClick={() => show("Allocations")}
+            >
+              {connected ? "Allocations" : "Allocated cash"}
+            </button>
+            <small>
+              {s.isolation.frozen
+                ? "Frozen"
+                : s.isolation.lots.reduce((n, l) => n + l.available, 0) +
+                  " allocated units"}{" "}
+              / {s.isolation.outbox.length} awaiting confirmation
+            </small>
+          </div>
+        )}
+        {connected && (s.problems?.length > 0 || s.reviews > 0) && (
+          <section className="error" role="alert">
+            <b>Cloud sync needs attention. Local checkout is available.</b>
+            {s.problems.map((x) => (
+              <p key={x.direction}>
+                {x.direction} {x.eventId} {x.problem}{" "}
+                {x.retryAt
+                  ? "Retry " + stamp(x.retryAt)
+                  : "Manager retry required."}
+              </p>
+            ))}
+            {s.issue && (
+              <p>
+                {s.reviews} update(s) awaiting review. {s.issue.detail} ID{" "}
+                {s.issue.id}
+              </p>
+            )}
+            {s.role !== "Cashier" && s.reviews > 0 && (
+              <button
+                disabled={busy}
+                onClick={() =>
+                  work(async () =>
+                    show("Sync review", await api(base + "/sync")),
+                  )
+                }
+              >
+                Review updates
+              </button>
+            )}
+            {s.role !== "Cashier" &&
+              s.problems?.length > 0 &&
+              s.sync !== "Local only" && (
+                <button
+                  disabled={busy || s.paused}
+                  onClick={() => work(() => api(base + "/sync/retry", {}))}
+                >
+                  Retry sync
+                </button>
+              )}
+          </section>
+        )}
+        {connected && (live.cache?.stale || cacheFailed) && (
+          <p className="error" role="alert">
+            Product cache stale. Using the store server for current prices and
+            stock.
+          </p>
+        )}
         {page === "Register" && (
           <div className="register">
             <section>
@@ -522,12 +858,22 @@ function Counter({ store, reg, identity, logout }) {
                     <small>
                       {p.group} {p.restricted ? s.settings.age + "+" : ""}
                     </small>
-                    <button disabled={!p.stock} onClick={() => add(p)}>
+                    <button
+                      disabled={
+                        connected && p.stock <= (s.reserved?.[p.id] || 0)
+                      }
+                      onClick={() => add(p)}
+                    >
                       <b>{p.name}</b>
                       <strong>{money(p.price)}</strong>
                     </button>
                     <div className="row">
-                      <small>{p.stock} in stock</small>
+                      <small>
+                        {connected
+                          ? p.stock - (s.reserved?.[p.id] || 0)
+                          : p.stock}{" "}
+                        {connected ? "in stock" : "last recorded"}
+                      </small>
                       <button
                         aria-label={"Details for " + p.name}
                         onClick={() => show("Product details", p)}
@@ -550,45 +896,82 @@ function Counter({ store, reg, identity, logout }) {
                 onChange={(e) => change({ note: e.target.value })}
               />
               {!cart.items.length && <p>Scan a barcode or select a product.</p>}
-              {cart.items.map((i) => (
-                <div className="line" key={i.id + (i.barcode ?? "")}>
-                  <b>
-                    {s.products[i.id]?.name}{" "}
-                    {i.barcode && "(" + i.barcode + ")"}
-                  </b>
-                  <span>{money(i.qty * price(s.products[i.id], i))}</span>
-                  <div>
-                    <button
-                      onClick={() =>
-                        change({
-                          items: cart.items.flatMap((l) =>
-                            l !== i
-                              ? [l]
-                              : l.qty > 1
-                                ? [{ ...l, qty: l.qty - 1 }]
-                                : [],
-                          ),
-                        })
-                      }
-                    >
-                      −
-                    </button>{" "}
-                    {i.qty}{" "}
-                    <button
-                      onClick={() =>
-                        add(
-                          s.products[i.id],
-                          packs(s.products[i.id]).find(
-                            (k) => k.barcode === i.barcode,
-                          ),
-                        )
-                      }
-                    >
-                      +
-                    </button>
+              {cart.items.map((i) => {
+                const p = s.products[i.id],
+                  options = p ? packs(p) : [];
+                const remove = () =>
+                  change({ items: cart.items.filter((x) => x !== i) });
+                return (
+                  <div className="line" key={JSON.stringify([i.id, i.barcode])}>
+                    <b>{p?.name ?? "Product unavailable"}</b>
+                    <div className="line-tools">
+                      <select
+                        aria-label={"Pack for " + p?.name}
+                        value={i.barcode ?? ""}
+                        disabled={!p}
+                        onChange={(e) => selectPack(i, e.target.value)}
+                      >
+                        {(!i.barcode ||
+                          !options.some(
+                            (k) => k.units === 1 && k.price === p.price,
+                          )) && <option value="">Single</option>}
+                        {options
+                          .filter(
+                            (k) =>
+                              i.barcode || k.units !== 1 || k.price !== p.price,
+                          )
+                          .map((k) => (
+                            <option value={k.barcode} key={k.barcode}>
+                              {packName(k.units)}
+                              {options.filter((x) => x.units === k.units)
+                                .length > 1
+                                ? " / " + k.barcode
+                                : ""}
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        aria-label="Decrease quantity"
+                        onClick={() =>
+                          i.qty === 1
+                            ? remove()
+                            : change({
+                                items: cart.items.map((x) =>
+                                  x === i ? { ...x, qty: x.qty - 1 } : x,
+                                ),
+                              })
+                        }
+                      >
+                        −
+                      </button>
+                      {i.qty}
+                      <button
+                        aria-label="Increase quantity"
+                        disabled={!p || i.qty >= 9999}
+                        onClick={() =>
+                          add(
+                            p,
+                            options.find((k) => k.barcode === i.barcode),
+                          )
+                        }
+                      >
+                        +
+                      </button>
+                      <strong>{money(i.qty * price(p, i))}</strong>
+                      <button aria-label="Remove item" onClick={remove}>
+                        ×
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
+              {restricted && (
+                <Check
+                  label={"Age " + s.settings.age + "+ verified for this sale."}
+                  checked={ageChecked}
+                  onChange={(e) => setAgeChecked(e.target.checked)}
+                />
+              )}
               <div className="row">
                 <input
                   aria-label="Coupon"
@@ -657,7 +1040,7 @@ function Counter({ store, reg, identity, logout }) {
               ))}
               <button
                 className="primary"
-                disabled={!cart.items.length}
+                disabled={!connected || busy || !cart.items.length}
                 onClick={pay}
               >
                 Pay {money(total)} · F12
@@ -700,7 +1083,11 @@ function Counter({ store, reg, identity, logout }) {
           </>
         )}
         {page === "Transactions" && (
-          <Journal {...{ base, show }} type="sales" />
+          <Journal
+            {...{ base, show }}
+            type="sales"
+            cached={identity.deviceCache && !connected}
+          />
         )}
         {page === "Products" && (
           <section>
@@ -943,7 +1330,9 @@ function Counter({ store, reg, identity, logout }) {
               }
             />
             {s.admin && (
-              <button onClick={() => show("Store settings")}>
+              <button
+                onClick={() => show("Store settings", s.settings.version)}
+              >
                 Store settings
               </button>
             )}
@@ -953,7 +1342,9 @@ function Counter({ store, reg, identity, logout }) {
           (s.admin ? (
             <section>
               <div className="tools">
-                <button onClick={() => show("Store settings")}>
+                <button
+                  onClick={() => show("Store settings", s.settings.version)}
+                >
                   Store settings
                 </button>
                 <button onClick={() => work(logout)}>Sign out</button>
@@ -1003,7 +1394,7 @@ function Counter({ store, reg, identity, logout }) {
       </main>
       {modal && (
         <Sheet key={modal} title={modal} close={close}>
-          {errBox}
+          {outage || errBox}
           {modal === "Clear ticket" && (
             <>
               <p>Remove all items from this ticket?</p>
@@ -1047,53 +1438,132 @@ function Counter({ store, reg, identity, logout }) {
               {submitButton("Save customer")}
             </form>
           )}
+          {modal === "Sync review" && (
+            <>
+              <p>
+                These updates were set aside. Keeping the local version closes
+                the review and leaves the original approval in the audit
+                history.
+              </p>
+              {detail.reviewQueue.map((review) => {
+                const update = JSON.parse(review.body);
+                return (
+                  <fieldset key={review.id}>
+                    <legend>
+                      {review.kind} / {update.approvedBy}
+                    </legend>
+                    <p>{review.detail}</p>
+                    <small>{review.id}</small>
+                    <pre
+                      style={{
+                        whiteSpace: "pre-wrap",
+                        overflowWrap: "anywhere",
+                      }}
+                    >
+                      {JSON.stringify(update.patch, null, 2)}
+                    </pre>
+                    {s.admin && (
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          work(async () => {
+                            await api(
+                              base + "/sync/reviews/" + review.id + "/resolve",
+                              { action: "keep-local" },
+                            );
+                            open("");
+                          })
+                        }
+                      >
+                        Keep local version
+                      </button>
+                    )}
+                  </fieldset>
+                );
+              })}
+            </>
+          )}
+          {modal === "Allocations" && (
+            <Allocations {...{ base, s, connected, show }} />
+          )}
           {modal === "Payment" && (
             <Checkout
               {...{ base, cart, shift, busy }}
               settings={s.settings}
-              onSale={(payment) =>
-                work(async () => {
-                  const key = draftKey + "/attempt",
-                    { pin, ...publicPayment } = payment;
-                  const signature = JSON.stringify({
-                    ...cart,
-                    ...publicPayment,
-                  });
-                  let attempt = JSON.parse(localStorage.getItem(key) || "null");
-                  if (attempt?.signature !== signature) {
-                    attempt = { id: crypto.randomUUID(), signature };
-                    localStorage.setItem(key, JSON.stringify(attempt));
-                  }
-                  const receipt = await act(
-                    "sale",
-                    { ...cart, ...payment },
-                    attempt.id,
-                  );
-                  localStorage.removeItem(draftKey);
-                  reset();
-                  localStorage.removeItem(key);
-                  show("Receipt", receipt);
-                })
+              role={s.role}
+              connected={connected}
+              ageChecked={ageChecked}
+              onSale={({ pin, ...payment }) =>
+                sendSale(
+                  {
+                    id: crypto.randomUUID(),
+                    user: identity.username,
+                    signature: JSON.stringify({ ...cart, ...payment }),
+                  },
+                  pin,
+                )
               }
             />
           )}
           {modal === "Receipt" && (
             <>
               <Receipt sale={detail} />
-              <button onClick={() => work(printDocument)}>Print receipt</button>
+              <button disabled={busy} onClick={() => work(printDocument)}>
+                Print receipt
+              </button>
+              {s.role !== "Cashier" &&
+                shift &&
+                detail.shift === shift.id &&
+                !detail.phone &&
+                detail.total > 0 &&
+                (detail.payments?.length
+                  ? detail.payments.every((p) => p.method === "Cash")
+                  : detail.method === "Cash") &&
+                (s.refunded?.includes(detail.id) ? (
+                  <p>Refunded</p>
+                ) : (
+                  <form
+                    onSubmit={submit(async (b) => {
+                      const refund = await act("refund", {
+                        saleId: detail.id,
+                        reason: b.reason,
+                      });
+                      show("Cash refund", refund);
+                    })}
+                  >
+                    <p>
+                      Return all items to stock and record a full cash payout.
+                    </p>
+                    <input
+                      name="reason"
+                      aria-label="Refund reason"
+                      placeholder="Refund reason"
+                      required
+                      maxLength={100}
+                    />
+                    {submitButton("Refund " + money(detail.total))}
+                  </form>
+                ))}
+            </>
+          )}
+          {modal === "Cash refund" && (
+            <>
+              <h2>Return {money(detail.amount)} in cash</h2>
+              <p>Refund recorded and items restocked.</p>
             </>
           )}
           {modal === "Product details" && (
             <>
               <h3>{detail.name}</h3>
               <p>
-                {detail.group} · {detail.stock} units available
+                {detail.group} · {detail.stock} units{" "}
+                {connected ? "available" : "last recorded"}
               </p>
               {packs(detail).map((pack) => (
                 <button
                   className="record"
                   key={pack.barcode}
-                  disabled={detail.stock < pack.units}
+                  disabled={connected && detail.stock < pack.units}
                   onClick={() => {
                     add(detail, pack);
                     open("");
@@ -1238,22 +1708,9 @@ function Counter({ store, reg, identity, logout }) {
                     b.taxRate === "" ? null : Math.round(+b.taxRate * 1000),
                   id: detail.id,
                   previousStock: detail.stock,
+                  previousVersion: detail.version,
                   reorder: +b.reorder,
-                  packs: b.packs?.trim()
-                    ? b.packs
-                        .trim()
-                        .split(/\n/)
-                        .map((row) => {
-                          const [barcode, units, price] = row
-                            .trim()
-                            .split(/\s+/);
-                          return {
-                            barcode,
-                            units: +units,
-                            price: cents(price),
-                          };
-                        })
-                    : undefined,
+                  packs: JSON.parse(b.packs),
                   stock: +b.stock,
                   price: cents(b.price),
                   restricted: !!b.restricted,
@@ -1263,6 +1720,11 @@ function Counter({ store, reg, identity, logout }) {
                 open("");
               })}
             >
+              {detail.id && (
+                <small>
+                  Product {detail.id} / version {detail.version}
+                </small>
+              )}
               {field("name", "Product name", detail.name)}
               {["brand", "flavour", "size", "container"].map((key) => (
                 <Input
@@ -1297,19 +1759,6 @@ function Counter({ store, reg, identity, logout }) {
                 "number",
                 { min: 0 },
               )}
-              <label>
-                Custom packs (one barcode, unit count and dollar price per line)
-                <textarea
-                  name="packs"
-                  defaultValue={detail.packs
-                    ?.map((k) =>
-                      [k.barcode, k.units, (k.price / 100).toFixed(2)].join(
-                        " ",
-                      ),
-                    )
-                    .join("\n")}
-                />
-              </label>
               {field("group", "Category", detail.group || "", "text", {
                 list: "categories",
               })}
@@ -1318,7 +1767,7 @@ function Counter({ store, reg, identity, logout }) {
                   <option key={g}>{g}</option>
                 ))}
               </datalist>
-              {field("code", "Numeric barcode suffix", detail.code || "")}
+              <PackEditor product={detail} />
               {field(
                 "price",
                 "Unit price ($)",
@@ -1389,23 +1838,7 @@ function Counter({ store, reg, identity, logout }) {
             </>
           )}
           {modal === "Labels" && (
-            <>
-              <div className="print">
-                {detail.flatMap((p) =>
-                  packs(p).map((k) => (
-                    <Label
-                      key={k.barcode}
-                      p={{
-                        ...p,
-                        ...k,
-                        name: p.name + " / " + k.units + " units",
-                      }}
-                    />
-                  )),
-                )}
-              </div>
-              <button onClick={() => work(printDocument)}>Print labels</button>
-            </>
+            <LabelSheet products={detail} {...{ close, work, busy }} />
           )}
           {modal === "Customer profile" && (
             <CustomerProfile
@@ -1432,6 +1865,7 @@ function Counter({ store, reg, identity, logout }) {
               onSubmit={submit(async (b) => {
                 await act("settings", {
                   ...b,
+                  previousVersion: detail,
                   quickCash: b.quickCash.split(",").map(cents),
                   tax: Math.round(+b.tax * 1000),
                   age: +b.age,
@@ -1448,6 +1882,7 @@ function Counter({ store, reg, identity, logout }) {
                 open("");
               })}
             >
+              <small>Settings version {detail}</small>
               {field(
                 "startHour",
                 "Restricted sales from (store time)",

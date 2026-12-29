@@ -23,24 +23,17 @@ function fingerprint(body) {
 }
 
 class Store {
-  constructor(key, directory, url, registers = ["R1", "R2"]) {
+  constructor(key, directory, registers = ["R1", "R2"]) {
     this.key = key;
     this.registers = registers;
     this.db = new Local({
       datasourceUrl:
         "file:" + path.join(directory, key + ".db").replaceAll("\\", "/"),
     });
-    this.remote = null;
-    if (url) {
-      const { PrismaClient: Cloud } = require("../../../generated/cloud-api");
-      this.remote = new Cloud({ datasourceUrl: url });
-    }
     this.state = initial();
     this.seq = 0;
-    this.sent = 0;
     this.tail = Promise.resolve();
-    this.paused = new Set();
-    this.status = this.remote ? "Waiting for sync" : "Local only";
+    this.worker = null;
   }
   async init({ seedCatalog = true } = {}) {
     const tables = await this.db.$queryRawUnsafe(
@@ -130,6 +123,50 @@ class Store {
         statements.map((s) => this.db.$executeRawUnsafe(s)),
       );
     }
+    // SQLite triggers contain internal semicolons. Keep each definition intact.
+    const guards = fs.readFileSync(
+      path.join(
+        __dirname,
+        "../../../prisma/local/migrations/007_receipt_immutability/migration.sql",
+      ),
+      "utf8",
+    );
+    for (const trigger of guards.split(/(?=^CREATE TRIGGER)/m))
+      await this.db.$executeRawUnsafe(trigger.trim());
+    await require("./outbox.cjs").migrateOutbox(this.db);
+    const access = await this.db.$queryRawUnsafe(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='AccessGrant'",
+    );
+    if (!access.length) {
+      const sql = fs.readFileSync(
+        path.join(
+          __dirname,
+          "../../../prisma/local/migrations/009_access/migration.sql",
+        ),
+        "utf8",
+      );
+      await this.db.$transaction(
+        sql
+          .split(";")
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((s) => this.db.$executeRawUnsafe(s)),
+      );
+    }
+    if (
+      !(
+        await this.db.$queryRawUnsafe(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name='StockAllocation'",
+        )
+      ).length
+    )
+      await require("../../../packages/shared/isolation.cjs").migrate(
+        this.db,
+        path.join(
+          __dirname,
+          "../../../prisma/local/migrations/010_allocations/migration.sql",
+        ),
+      );
     const entries = await this.db.entry.findMany({ orderBy: { seq: "asc" } });
     this.writer = entries[0]?.writer ?? randomUUID();
     for (const e of entries) {
@@ -146,7 +183,7 @@ class Store {
       await this.append(
         randomUUID(),
         "seed",
-        seedCatalog ? seed() : [],
+        () => (seedCatalog ? seed() : []),
         this.registers[0],
       );
     for (const register of this.registers) {
@@ -163,22 +200,117 @@ class Store {
     }
     return this;
   }
-  async append(id, kind, data, register, metadata) {
-    const entry = {
-      id,
-      seq: this.seq + 1,
-      writer: this.writer,
-      store: this.key,
-      register,
-      time: new Date().toISOString(),
-      kind,
-      payload: JSON.stringify(data),
-    };
-    await this.db.$transaction(async (tx) => {
+  async checkoutState(tx, body, register, counterId) {
+    if (
+      !counterId ||
+      !(await tx.counter.findFirst({
+        where: { id: counterId, storeId: this.key },
+      }))
+    )
+      throw Error("Registered counter required");
+    const shift = await tx.shift.findFirst({
+      where: { registerId: register, closed: null },
+    });
+    if (!shift || shift.id !== this.state.shifts[register]?.id)
+      throw Error("Open a shift before checkout");
+
+    if (
+      !Array.isArray(body.items) ||
+      !body.items.length ||
+      body.items.length > 150 ||
+      body.items.some((line) => typeof line?.id !== "string")
+    )
+      throw Error("Invalid ticket items");
+    const inventory = await tx.inventory.findMany({
+      where: {
+        storeId: this.key,
+        productId: { in: body.items.map((line) => line.id) },
+      },
+      include: { Product: true },
+    });
+    const reservations = await require("./allocations.cjs").reserved(tx);
+    const products = Object.create(null);
+    for (const { productId, units, Product } of inventory) {
+      const product = this.state.products[productId];
+      if (product && !Product.hidden)
+        products[productId] = {
+          ...product,
+          stock: units - (reservations[productId] || 0),
+        };
+    }
+    return { ...this.state, products };
+  }
+
+  async append(id, kind, prepare, register, metadataFor, received) {
+    const result = await this.db.$transaction(async (tx) => {
+      if (metadataFor) {
+        const prior = await tx.entry.findUnique({
+          where: { id },
+          include: { command: true },
+        });
+        if (prior) {
+          if (received)
+            throw Object.assign(
+              Error("Approval ID conflicts with an existing command"),
+              { status: 409 },
+            );
+          const saved = JSON.parse(prior.payload);
+          const metadata = metadataFor(saved);
+          if (
+            prior.kind !== kind ||
+            prior.register !== register ||
+            prior.store !== this.key ||
+            (prior.command &&
+              (prior.command.requestHash !== metadata.requestHash ||
+                prior.command.counterId !== metadata.counterId))
+          )
+            throw Object.assign(Error("Conflicting operation ID"), {
+              status: 409,
+            });
+          return { data: saved };
+        }
+        // Prices, restrictions and loyalty rules come from the replayed ledger.
+        // Never use that snapshot if another writer has advanced SQLite.
+        const head = await tx.entry.findFirst({
+          orderBy: { seq: "desc" },
+          select: { seq: true },
+        });
+        if (head?.seq !== this.seq)
+          throw Error("Store ledger changed. Restart the store server.");
+      }
+      const data = await prepare(tx);
+      const entry = {
+        id,
+        seq: this.seq + 1,
+        writer: this.writer,
+        store: this.key,
+        register,
+        time: data.isolated ? data.time : new Date().toISOString(),
+        kind,
+        payload: JSON.stringify(data),
+      };
       await tx.entry.create({ data: entry });
-      if (metadata)
-        await tx.commandMetadata.create({ data: { id, ...metadata } });
+      if (metadataFor)
+        await tx.commandMetadata.create({ data: { id, ...metadataFor(data) } });
       await require("./projection.cjs").project(tx, entry, data, true);
+      if (
+        kind === "product" &&
+        this.state.products[data.id]?.price !== undefined &&
+        this.state.products[data.id].price !== data.price
+      ) {
+        await require("./staff.cjs").audit(
+          tx,
+          { id: data.actorId, username: data.employee ?? "Cloud update" },
+          "Price change " +
+            data.id +
+            ": " +
+            this.state.products[data.id].price +
+            " to " +
+            data.price +
+            " cents",
+          register,
+        );
+      }
       if (data.actorId) {
         await tx.$executeRawUnsafe(
           "UPDATE AuditLog SET actorId=? WHERE id=?",
@@ -204,99 +336,137 @@ class Store {
           data.bill,
           id,
         );
-      if (kind === "sale")
+      if (kind === "sale" && !data.isolated)
         await tx.$executeRawUnsafe(
           "DELETE FROM CartDraft WHERE registerId=?",
           register,
         );
+      if (received) await tx.receivedUpdate.create({ data: received });
+      return { entry, data };
     });
-    apply(this.state, kind, JSON.parse(entry.payload), register);
-    this.seq = entry.seq;
-    return data;
+    if (result.entry) {
+      apply(this.state, kind, JSON.parse(result.entry.payload), register);
+      this.seq = result.entry.seq;
+    }
+    return result.data;
   }
-  command(id, kind, body, register, counterId = null) {
-    const requestHash = fingerprint(body);
-    const run = async () => {
-      const prior = await this.db.entry.findUnique({
-        where: { id },
-        include: { command: true },
-      });
-      if (prior) {
-        if (
-          prior.kind !== kind ||
-          prior.register !== register ||
-          (prior.command &&
-            (prior.command.requestHash !== requestHash ||
-              prior.command.counterId !== counterId))
-        )
-          throw Object.assign(Error("Conflicting operation ID"), {
-            status: 409,
-          });
-        return JSON.parse(prior.payload);
-      }
-      return this.append(
-        id,
-        kind,
-        {
-          ...decide(this.state, kind, body, register, new Date().toISOString()),
-          employee: body.employee ?? null,
-          actorId: body.actorId ?? null,
-          approverId: kind === "sale" ? (body.approverId ?? null) : null,
-        },
-        register,
-        { requestHash, counterId },
-      );
+
+  command(id, kind, body, register, counterId = null, approve = null) {
+    // Reuse the committed approval for duplicate requests. Never hash or persist the PIN.
+    const metadataFor = (sale) => ({
+      counterId,
+      requestHash: fingerprint(
+        approve
+          ? {
+              ...body,
+              approvedBy: sale.approvedBy,
+              approverId: sale.approverId,
+            }
+          : body,
+      ),
+    });
+    const prepare = async (tx) => {
+      const state =
+        kind === "sale"
+          ? await this.checkoutState(tx, body, register, counterId)
+          : this.state;
+      const input = approve ? { ...body, ...(await approve(tx)) } : body;
+      return {
+        ...decide(state, kind, input, register, new Date().toISOString()),
+        employee: body.employee ?? null,
+        actorId: body.actorId ?? null,
+        approverId: kind === "sale" ? (input.approverId ?? null) : null,
+      };
     };
+    const run = () => this.append(id, kind, prepare, register, metadataFor);
     const result = this.tail.then(run);
     this.tail = result.catch(() => {});
     return result;
   }
-  async sync() {
-    if (!this.remote || this.syncing) return;
-    this.syncing = true;
-    try {
-      // Registers sync independently so pausing one till does not block the other.
-      let sent = 0;
-      for (const register of this.registers) {
-        const last = await this.remote.entry.findFirst({
-          where: { register },
-          orderBy: { seq: "desc" },
-        });
-        if (last) {
-          const local = await this.db.entry.findUnique({
-            where: { seq: last.seq },
-          });
-          if (
-            last.writer !== this.writer ||
-            last.store !== this.key ||
-            last.id !== local?.id
-          ) {
-            this.status = "Database belongs to another ledger";
-            return;
+  receive(update) {
+    const run = async () => {
+      const { cursor, id, kind, baseVersion, productId, patch } = update;
+      const received = {
+        cursor,
+        id,
+        kind,
+        status: "applied",
+        body: JSON.stringify(update),
+        receivedAt: new Date().toISOString(),
+      };
+      const register = this.registers[0];
+      const prepare = () => {
+        try {
+          require("../../../packages/shared/updates.cjs").validateUpdate(
+            update,
+            this.key,
+          );
+          const product = kind === "product";
+          const old = product
+            ? this.state.products[productId]
+            : this.state.settings;
+          const current = old?.version ?? 0;
+          if (current !== baseVersion)
+            throw Object.assign(
+              Error(
+                "Version conflict for " +
+                  (product ? productId : "settings") +
+                  ": expected " +
+                  baseVersion +
+                  ", current " +
+                  current,
+              ),
+              { status: 409 },
+            );
+          const input = { ...old, ...patch };
+          if (product) {
+            // Only the local stock ledger may set inventory. Reprice automatic packs.
+            input.stock = old?.stock ?? 0;
+            if (!patch.packs && old?.packs)
+              input.packs = old.packs.map((p) =>
+                p.automatic ? { ...p, price: null } : p,
+              );
           }
+          const data = decide(
+            this.state,
+            product ? "product" : "settings",
+            input,
+            register,
+            received.receivedAt,
+          );
+          if (product && !old) data.id = productId;
+          return { ...data, employee: "Cloud approval", approvalId: id };
+        } catch (e) {
+          if (e.status !== 409) e.invalidUpdate = true;
+          throw e;
         }
-      }
-      for (const register of this.registers) {
-        if (this.paused.has(register)) continue;
-        const last = await this.remote.entry.findFirst({
-          where: { register },
-          orderBy: { seq: "desc" },
+      };
+      try {
+        await this.append(
+          id,
+          kind === "product" ? "product" : "settings",
+          prepare,
+          register,
+          () => ({ requestHash: fingerprint(update), counterId: null }),
+          received,
+        );
+      } catch (e) {
+        if (e.status !== 409 && !e.invalidUpdate) throw e;
+        await this.db.receivedUpdate.create({
+          data: {
+            ...received,
+            status: "review",
+            detail:
+              e.status === 409
+                ? e.message
+                : "Invalid approved patch. Check fields and barcodes.",
+          },
         });
-        const batch = await this.db.entry.findMany({
-          where: { register, seq: { gt: last?.seq ?? 0 } },
-          orderBy: { seq: "asc" },
-          take: 200,
-        });
-        if (batch.length) await this.remote.entry.createMany({ data: batch });
       }
-      sent = await this.remote.entry.count();
-      this.sent = sent;
-      this.status = this.sent === this.seq ? "Synced" : "Queued";
-    } catch {
-      this.status = "Sync unavailable";
-    } finally {
-      this.syncing = false;
-    }
+    };
+    const result = this.tail.then(run);
+    this.tail = result.catch(() => {});
+    return result;
   }
   async history(id) {
     const rows = await this.db.$queryRawUnsafe(
@@ -310,9 +480,9 @@ class Store {
     }));
   }
   async stop() {
+    await this.worker?.stop();
     await this.tail;
     await this.db.$disconnect();
-    await this.remote?.$disconnect();
   }
 }
 module.exports = { Store };

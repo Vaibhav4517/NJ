@@ -5,7 +5,12 @@ const fs = require("node:fs/promises"),
   test = require("node:test");
 const { PrismaClient } = require("../generated/store-sqlite");
 const { Store } = require("../apps/store-server/src/store.cjs");
-const { initial, apply, decide, seed } = require("../packages/shared/domain.cjs");
+const {
+  initial,
+  apply,
+  decide,
+  seed,
+} = require("../packages/shared/domain.cjs");
 const { randomUUID } = require("node:crypto");
 test("prototype upgrade preserves receipts, stock and a cold backup", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "counter-migrate-")),
@@ -79,6 +84,14 @@ test("prototype upgrade preserves receipts, stock and a cold backup", async () =
     assert.equal(store.seq, 3);
     assert.equal(store.state.sales[0].id, sale.id);
     assert.equal(await store.db.syncEvent.count(), 3);
+    const historical = await store.db.syncDelivery.findMany({
+      where: { parentId: events[2].id },
+      orderBy: { position: "asc" },
+    });
+    assert.deepEqual(
+      historical.map((x) => JSON.parse(x.body).type),
+      ["sale.completed", "inventory.moved"],
+    );
   } finally {
     await store?.stop();
     await Promise.all(
@@ -115,6 +128,9 @@ test("indexed SQLite lookups with 10,000 products and 30,000 packs", async (t) =
         " ms",
     );
     assert.ok(ms[Math.floor(ms.length * 0.95)] < 200);
+    const counter = await s.db.counter.create({
+      data: { id: randomUUID(), storeId: s.key },
+    });
     const start = performance.now();
     await s.command(randomUUID(), "open", { opening: 5000 }, "R1");
     await s.command(
@@ -122,6 +138,7 @@ test("indexed SQLite lookups with 10,000 products and 30,000 packs", async (t) =
       "sale",
       { items: [{ id: "P11", qty: 1 }], method: "Cash", received: 1000 },
       "R1",
+      counter.id,
     );
     t.diagnostic(
       "open shift and cash checkout " +

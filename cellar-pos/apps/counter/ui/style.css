@@ -312,6 +312,36 @@ dialog {
   padding: 20px;
   max-height: 85vh;
 }
+dialog:has(.allocations) {
+  width: min(620px, 94vw);
+}
+.allocations {
+  display: grid;
+  gap: 12px;
+}
+.allocations fieldset,
+.allocations section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.allocations form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+}
+.allocations label {
+  display: grid;
+  gap: 4px;
+  max-width: 100%;
+}
+.allocations input,
+.allocations select {
+  max-width: 100%;
+}
+.allocations p {
+  margin: 4px 0;
+}
 dialog::backdrop {
   background: #13292080;
 }
@@ -440,5 +470,126 @@ aside {
   }
   section {
     overflow-x: auto;
+  }
+}
+
+.line {
+  display: block;
+  margin: 10px 0;
+}
+.line-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.line-tools select {
+  padding: 6px;
+  max-width: 45%;
+}
+.line-tools button {
+  min-height: 32px;
+  min-width: 32px;
+}
+.line-tools strong {
+  margin-left: auto;
+}
+.pack-row,
+.label-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1.45fr 1fr auto;
+  gap: 7px;
+  margin: 9px 0;
+}
+.pack-row input {
+  padding: 8px;
+}
+.packs legend {
+  font-weight: bold;
+}
+dialog:has(.label-preview) {
+  width: min(680px, 94vw);
+}
+.label-inputs {
+  grid-template-columns: 1.4fr 0.55fr 1fr;
+}
+.label-options .tools {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.label-preview {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  background: #ddd;
+  padding: 12px;
+  margin: 12px 0;
+  border-radius: 8px;
+  max-height: 45vh;
+  overflow: auto;
+}
+.label-preview .label {
+  width: 2in;
+  height: 1.2in;
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  line-height: 1.1;
+  overflow: hidden;
+  background: white;
+  color: black;
+  border: 1px dashed black;
+  border-radius: 0;
+  padding: 4px;
+}
+.label-preview.format-1 .label {
+  width: 1.5in;
+  height: 1in;
+  font-size: 9px;
+}
+.label-preview.format-2 .label {
+  width: 3in;
+  height: 2in;
+  font-size: 16px;
+}
+.label-preview .label strong {
+  font-size: 2em;
+  font-weight: 900;
+}
+.label-preview .label :is(b, span, small) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: black;
+  flex-shrink: 0;
+}
+.label-preview .label svg {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  flex: 1;
+}
+.label-preview .label small {
+  text-align: center;
+  font-size: 1em;
+}
+@media print {
+  .label-options {
+    display: none;
+  }
+  dialog:has(.label-preview) {
+    width: 100%;
+    max-width: none;
+  }
+  .label-preview {
+    background: white;
+    padding: 0;
+    margin: 0;
+    max-height: none;
+    overflow: visible;
   }
 }

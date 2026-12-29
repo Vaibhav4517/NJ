@@ -1,6 +1,9 @@
 ﻿function saleEvent(input, store) {
   if (
     !input ||
+    typeof input.id !== "string" ||
+    (input.store !== undefined && input.store !== store) ||
+    (input.storeId !== undefined && input.storeId !== store) ||
     !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(input.id) ||
     typeof input.register !== "string" ||
     !/^R(?:[1-9]|10)$/.test(input.register) ||

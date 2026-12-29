@@ -5,10 +5,11 @@ const os = require("node:os");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { Secret, TOTP } = require("otpauth");
+const { Store } = require("../apps/store-server/src/store.cjs");
 const { start } = require("../apps/store-server/src/api.cjs");
 const { PrismaClient } = require("../generated/store-sqlite");
 
-test("two registered counters share stock, retry one sale and retain its receipt, ledger and pending event", async () => {
+test("two registered counters share stock, retry one sale and retain its receipt, ledger and pending event", async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "store-authority-"));
   const secret = new Secret(),
     password = randomUUID();
@@ -28,13 +29,14 @@ test("two registered counters share stock, retry one sale and retain its receipt
   function client(register) {
     const id = randomUUID();
     let cookie = "";
-    const call = async (route, body, status = 200, identity = id) => {
+    const call = async (route, body, status = 200, identity = id, signal) => {
       const response = await fetch(
         server.origin +
           (route.startsWith("/api/")
             ? route
             : "/api/shop5/" + register + route),
         {
+          signal,
           method: body ? "POST" : "GET",
           headers: {
             "x-pos-session": options.accessToken,
@@ -121,12 +123,39 @@ test("two registered counters share stock, retry one sale and retain its receipt
     assert.equal((await b.call("/holds"))[0].id, held.id);
     assert.deepEqual(await a.call("/holds"), []);
     await b.action("discard", { id: held.id });
+    const countBefore = await db.syncEvent.count();
+    await a.call("/action/sale", { data: order }, 400);
+    await a.call("/action/sale", { id: randomUUID(), data: order }, 400, "");
+    await a.call(
+      "/api/another/R1/action/sale",
+      { id: randomUUID(), data: order },
+      404,
+    );
+    for (const qty of [0, -1, 1.5, "1", null, 10000]) {
+      const rejected = await a.action(
+        "sale",
+        {
+          ...order,
+          items: [{ id: p.id, qty }],
+        },
+        400,
+      );
+      assert.match(rejected.error, /quantity/i);
+    }
+    assert.equal(await db.syncEvent.count(), countBefore);
     const keys = [randomUUID(), randomUUID()];
     const results = await Promise.all(
       [a, b].map((c, i) => c.action("sale", order, null, keys[i])),
     );
     const winner = results.findIndex((x) => x.id);
-    assert.ok(winner >= 0);
+    assert.equal(results.filter((x) => x.id).length, 1);
+    assert.equal(await db.syncEvent.count(), countBefore + 1);
+    assert.equal(await db.receipt.count(), 1);
+    assert.equal(await db.saleItem.count(), 1);
+    assert.equal(
+      await db.entry.findUnique({ where: { id: keys[1 - winner] } }),
+      null,
+    );
     assert.match(results[1 - winner].error, /stock/i);
     const clientWon = [a, b][winner],
       sale = results[winner];
@@ -168,6 +197,95 @@ test("two registered counters share stock, retry one sale and retain its receipt
     assert.equal(outbox.filter((x) => x.id === keys[winner]).length, 1);
     assert.equal(await db.auditLog.count(), outbox.length);
     assert.deepEqual(await db.$queryRawUnsafe("PRAGMA foreign_key_check"), []);
+    await t.test(
+      "two HTTP counters compete for the final single unit",
+      async () => {
+        await a.action("open", { opening: 0 });
+        await a.action("stock", { id: p.id, delta: 1, reason: "Delivery" });
+        const single = {
+          items: [{ id: p.id, qty: 1 }],
+          method: "Cash",
+          received: 500,
+        };
+        const before = await db.syncEvent.count();
+        const pair = await Promise.all(
+          [a, b].map((c) => c.action("sale", single, null)),
+        );
+        assert.equal(pair.filter((x) => x.id).length, 1);
+        assert.match(pair.find((x) => x.error).error, /stock/i);
+        assert.equal(await db.sale.count(), 2);
+        assert.equal(await db.receipt.count(), 2);
+        assert.equal(await db.payment.count(), 2);
+        assert.equal(await db.syncEvent.count(), before + 1);
+        assert.equal(
+          (await db.inventory.findUnique({ where: { productId: p.id } })).units,
+          0,
+        );
+      },
+    );
+
+    const retryId = randomUUID();
+    const ticket = {
+      items: [{ id: p.id, qty: 1 }],
+      method: "Cash",
+      received: 500,
+    };
+    await a.action("stock", { id: p.id, delta: 2, reason: "Delivery" });
+    await t.test(
+      "concurrent identical submissions return one sale",
+      async () => {
+        const submit = () => b.action("sale", ticket, 200, retryId);
+        const [first, second] = await Promise.all([submit(), submit()]);
+        assert.deepEqual(first, second);
+        assert.equal(await db.sale.count(), 3);
+        assert.equal((await b.call("/barcode/X6")).product.stock, 1);
+      },
+    );
+
+    const lostId = randomUUID();
+    await t.test(
+      "client times out after commit and retries without another deduction",
+      async (t) => {
+        const controller = new AbortController();
+        const command = Store.prototype.command;
+        // Hold back the HTTP response until the client aborts, after SQLite commits.
+        const hook = t.mock.method(
+          Store.prototype,
+          "command",
+          async function (...args) {
+            const sale = await command.apply(this, args);
+            if (args[0] === lostId) {
+              await new Promise((resolve) => setTimeout(resolve, 20));
+              controller.abort(
+                new DOMException("Response timeout", "TimeoutError"),
+              );
+            }
+            return sale;
+          },
+        );
+        await assert.rejects(
+          b.call(
+            "/action/sale",
+            { id: lostId, data: ticket },
+            200,
+            b.id,
+            controller.signal,
+          ),
+          { name: "TimeoutError" },
+        );
+        hook.mock.restore();
+        const recovered = await b.call("/completed/" + lostId);
+        assert.ok(recovered.id);
+        assert.deepEqual(
+          await b.action("sale", ticket, 200, lostId),
+          recovered,
+        );
+        assert.equal(await db.sale.count(), 4);
+        assert.equal(await db.receipt.count(), 4);
+        assert.equal((await b.call("/barcode/X6")).product.stock, 0);
+      },
+    );
+    const pending = await db.syncEvent.count();
     await server.stop();
     server = null;
     await assert.rejects(
@@ -192,7 +310,11 @@ test("two registered counters share stock, retry one sale and retain its receipt
     );
     assert.equal(
       await db.syncEvent.count({ where: { acknowledgedAt: null } }),
-      outbox.length,
+      pending,
+    );
+    assert.deepEqual(
+      await b.action("sale", ticket, 200, lostId),
+      await b.call("/completed/" + lostId),
     );
   } finally {
     await server?.stop();

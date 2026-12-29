@@ -23,8 +23,8 @@ function bindStore(directory, ids) {
     throw Error("Store ID differs from this data directory");
 }
 
-function counterRoutes(app, store) {
-  async function register(id) {
+function counterRoutes(app, stores, lanStore) {
+  async function register(store, id) {
     if (typeof id !== "string" || !uuid.test(id))
       throw Error("Invalid counter UUID");
     const key = id.toLowerCase();
@@ -37,9 +37,10 @@ function counterRoutes(app, store) {
       throw Error("Counter belongs to another store");
     return counter;
   }
-  app.post("/api/counters", async (req, res) => {
-    res.json(await register(req.body.id ?? randomUUID()));
-  });
+  if (lanStore)
+    app.post("/api/counters", async (req, res) => {
+      res.json(await register(lanStore, req.body.id ?? randomUUID()));
+    });
   app.use("/api", async (req, res, next) => {
     const id = req.get("x-counter-id");
     if (req.path === "/config" && !id) return next();
@@ -51,8 +52,12 @@ function counterRoutes(app, store) {
     if (
       req.path.toLowerCase().replace(/\/$/, "") === "/login" &&
       req.method === "POST"
-    )
-      await register(req.counterId);
+    ) {
+      const store =
+        lanStore ||
+        (Object.hasOwn(stores, req.body.store) && stores[req.body.store]);
+      if (store) await register(store, req.counterId);
+    }
     next();
   });
 }
@@ -162,9 +167,12 @@ function validateCommand(id, data, kind) {
   if (
     kind === "product" &&
     data.id &&
-    !Number.isSafeInteger(data.previousStock)
+    (!Number.isSafeInteger(data.previousStock) ||
+      !Number.isSafeInteger(data.previousVersion))
   )
-    throw Error("Supply the previously observed stock when editing a product");
+    throw Error(
+      "Supply previousStock and previousVersion when editing a product",
+    );
   if (
     ["points", "redeem"].includes(kind) &&
     (typeof data.phone !== "string" || !/^\d{7,15}$/.test(data.phone))
@@ -204,4 +212,10 @@ function validateCommand(id, data, kind) {
       throw Error("Invalid " + key + " flag");
 }
 
-module.exports = { bindStore, counterRoutes, readRoutes, validateCommand };
+module.exports = {
+  uuid,
+  bindStore,
+  counterRoutes,
+  readRoutes,
+  validateCommand,
+};

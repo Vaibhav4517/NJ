@@ -6,16 +6,18 @@ async function project(tx, e, d, live = false) {
   const { register, store, id, kind, time } = e;
   await run("INSERT OR IGNORE INTO Store VALUES (?)", store);
   await run("INSERT OR IGNORE INTO Register VALUES (?,?)", register, store);
+  const movements = [];
   async function movement(product, delta, reason, key) {
-    if (delta)
-      await run(
-        "INSERT INTO StockMovement VALUES (?,?,?,?,?)",
-        key,
-        product,
-        delta,
-        reason,
-        time,
-      );
+    if (!delta) return;
+    movements.push({ id: key, productId: product, delta, reason });
+    await run(
+      "INSERT INTO StockMovement VALUES (?,?,?,?,?)",
+      key,
+      product,
+      delta,
+      reason,
+      time,
+    );
   }
   if (kind === "seed" || kind === "product") {
     for (const p of kind === "seed" ? d : [d]) {
@@ -170,15 +172,16 @@ async function project(tx, e, d, live = false) {
         p.amount,
         p.reference ?? null,
       );
-      if (p.method === "Card" && p.reference) {
+      if (live && p.method === "Card") {
         const updated = await run(
-          "UPDATE PaymentAttempt SET status='Settled',saleId=? WHERE reference=? AND registerId=? AND amount=? AND status='Approved'",
+          "UPDATE PaymentAttempt SET status='Settled',saleId=? WHERE id=? AND saleId IS NULL AND reference=? AND registerId=? AND amount=? AND status='Approved'",
           d.id,
+          p.attemptId,
           p.reference,
           register,
           p.amount,
         );
-        if (live && d.actorId && updated !== 1)
+        if (updated !== 1)
           throw Error("Terminal approval already consumed or unavailable");
       }
       if (p.method === "Gift") {
@@ -284,7 +287,20 @@ async function project(tx, e, d, live = false) {
       d.balance,
       d.due,
     );
-  if (kind === "payout") {
+  if (kind === "refund") {
+    for (const [i, line] of d.items.entries()) {
+      if (
+        !(await run(
+          "UPDATE Inventory SET units=units+?,version=version+1 WHERE productId=?",
+          line.units,
+          line.id,
+        ))
+      )
+        throw Error("Missing inventory");
+      await movement(line.id, line.units, "Refund", id + "/" + i);
+    }
+  }
+  if (kind === "payout" || kind === "refund") {
     await run(
       "INSERT INTO Payout(id,shiftId,employee,amount,reason) VALUES (?,?,?,?,?)",
       id,
@@ -374,6 +390,10 @@ async function project(tx, e, d, live = false) {
     register,
     e.seq,
   );
+  if (live) {
+    const data = require("./outbox.cjs").deliveries(e, d, movements);
+    if (data.length) await tx.syncDelivery.createMany({ data });
+  }
 }
 async function migrate(db) {
   const [existing] = await db.$queryRawUnsafe(

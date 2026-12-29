@@ -20,6 +20,7 @@ function packs(p) {
       barcode: prefix + p.code,
       units,
       price: p.price * units,
+      automatic: true,
     }))
   );
 }
@@ -39,7 +40,10 @@ function validatePacks(state, p, input) {
     return {
       barcode,
       units: amount(k.units, 1, 10000),
-      price: amount(k.price, 1, 10000000),
+      price: amount(k.price ?? p.price * k.units, 1, 10000000),
+      ...(k.price == null || (k.automatic && k.price === p.price * k.units)
+        ? { automatic: true }
+        : {}),
     };
   });
 }
@@ -50,6 +54,17 @@ function splitBill(total, count) {
     (_, i) => Math.floor(total / count) + (i < total % count ? 1 : 0),
   );
 }
+function approvalReference(value) {
+  if (
+    typeof value !== "string" ||
+    !/^[A-Za-z0-9._/-]{1,64}$/.test(value) ||
+    /^\d{3,4}$/.test(value) ||
+    /(?:\d[._/-]*){12}/.test(value)
+  )
+    throw Error("Use only the terminal approval reference, never card details");
+  return value;
+}
+
 function settle(state, b, total, now) {
   const lines = b.payments ?? [
     {
@@ -73,11 +88,28 @@ function settle(state, b, total, now) {
         received: amount(x.received ?? value, value, Number.MAX_SAFE_INTEGER),
       };
     if (x.method === "Card") {
-      const reference = label(x.reference, 64);
+      if (
+        Object.keys(x).some(
+          (key) =>
+            !["method", "amount", "attemptId", "reference"].includes(key),
+        )
+      )
+        throw Error("Unexpected card payment field");
+      const reference = approvalReference(x.reference);
+      if (
+        typeof x.attemptId !== "string" ||
+        !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(x.attemptId)
+      )
+        throw Error("Approved terminal attempt required");
       if (cards.has(reference) || state.cardRefs.has(reference))
         throw Error("Approval reference already recorded");
       cards.add(reference);
-      return { method: "Card", amount: value, reference };
+      return {
+        method: "Card",
+        amount: value,
+        reference,
+        attemptId: x.attemptId,
+      };
     }
     if (x.method === "Gift") {
       const code = label(x.code, 50),
@@ -218,4 +250,11 @@ function operation(s, k, b, r, now) {
       throw Error("Unknown action");
   }
 }
-module.exports = { packs, validatePacks, settle, splitBill, operation };
+module.exports = {
+  approvalReference,
+  packs,
+  validatePacks,
+  settle,
+  splitBill,
+  operation,
+};

@@ -1,0 +1,29 @@
+{
+  "work": "D:/CellarOps/private",
+  "local": "D:/CellarOps/encrypted",
+  "offsite": "//backup-host/pos/store1-r1",
+  "minFreeMiB": 2048,
+  "staleMinutes": 5,
+  "errorThreshold": 3,
+  "keep": 288,
+  "offsiteKeep": 2016,
+  "jobs": [
+    {
+      "name": "store1-r1",
+      "type": "counter",
+      "store": "store1",
+      "counterId": "REPLACE-WITH-COUNTER-UUID",
+      "source": "C:/Users/Cashier/AppData/Roaming/Cellar Counter/counter-cache/counter.db",
+      "minutes": 5
+    },
+    {
+      "name": "store1-r1-settings",
+      "type": "config",
+      "source": "C:/Users/Cashier/AppData/Roaming/Cellar Counter/.env",
+      "minutes": 1440,
+      "keep": 7,
+      "offsiteKeep": 30
+    }
+  ],
+  "probes": []
+}

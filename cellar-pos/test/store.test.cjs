@@ -11,8 +11,16 @@ test("SQLite persists offline orders, serializes competing sales and handles rep
   try {
     a = await new Store("store1", directory).init();
     b = await new Store("store2", directory).init();
+    const counter = await a.db.counter.create({
+      data: { id: randomUUID(), storeId: a.key },
+    });
     await a.command(randomUUID(), "open", { opening: 100 }, "R1");
-    await a.command(randomUUID(), "stock", {id:"P7", reason:"Count correction", delta:-199}, "R1");
+    await a.command(
+      randomUUID(),
+      "stock",
+      { id: "P7", reason: "Count correction", delta: -199 },
+      "R1",
+    );
     const id = randomUUID(),
       payload = {
         items: [{ id: "P7", qty: 1 }],
@@ -21,15 +29,15 @@ test("SQLite persists offline orders, serializes competing sales and handles rep
         ageVerified: true,
       };
     const results = await Promise.allSettled([
-      a.command(id, "sale", payload, "R1"),
-      a.command(randomUUID(), "sale", payload, "R1"),
+      a.command(id, "sale", payload, "R1", counter.id),
+      a.command(randomUUID(), "sale", payload, "R1", counter.id),
     ]);
     assert.equal(results[0].status, "fulfilled");
     assert.equal(results[1].status, "rejected");
     await a.stop();
     a = await new Store("store1", directory).init();
     assert.equal(
-      (await a.command(id, "sale", payload, "R1")).id,
+      (await a.command(id, "sale", payload, "R1", counter.id)).id,
       results[0].value.id,
     );
     assert.equal(a.state.products.P7.stock, 0);

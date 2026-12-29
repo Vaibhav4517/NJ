@@ -1,30 +1,109 @@
 generator client {
   provider = "prisma-client-js"
-  output = "../../generated/cloud-api"
+  output   = "../../generated/cloud-api"
 }
+
 datasource db {
   provider = "postgresql"
-  url = env("DATABASE_URL")
-}
-model Entry {
-  seq Int @id
-  id String @unique
-  writer String
-  store String
-  register String
-  time String
-  kind String
-  payload String
+  url      = env("DATABASE_URL")
 }
 
+model Entry {
+  seq      Int    @id
+  id       String @unique
+  writer   String
+  store    String
+  register String
+  time     String
+  kind     String
+  payload  String
+}
 
 model ReportingEvent {
-  id          String   @id
-  store       String
-  register    String
-  occurredAt  DateTime
-  receivedAt  DateTime @default(now())
-  totalCents  Int
+  id         String   @id
+  store      String
+  register   String
+  occurredAt DateTime
+  receivedAt DateTime @default(now())
+  totalCents Int
 
   @@index([store, occurredAt])
+}
+
+model StoreBinding {
+  slot      Int              @id @default(1)
+  store     String           @unique
+  createdAt DateTime         @default(now())
+  events    SyncEvent[]
+  audits    SyncAudit[]
+  updates   ApprovedUpdate[]
+  snapshot  StoreSnapshot?
+}
+
+model SyncEvent {
+  id         String             @id
+  store      String
+  binding    StoreBinding       @relation(fields: [store], references: [store], onUpdate: Restrict)
+  type       String
+  register   String
+  occurredAt DateTime
+  receivedAt DateTime           @default(now())
+  payload    Json
+  movement   InventoryMovement?
+  close      ShiftClose?
+
+  @@index([type, occurredAt])
+  @@index([receivedAt, id])
+}
+
+model InventoryMovement {
+  eventId   String    @id
+  event     SyncEvent @relation(fields: [eventId], references: [id])
+  productId String
+  delta     Int
+
+  @@index([productId])
+}
+
+model ShiftClose {
+  eventId       String    @id
+  event         SyncEvent @relation(fields: [eventId], references: [id])
+  shiftId       String    @unique
+  expectedCents Int
+  countedCents  Int
+}
+
+model SyncAudit {
+  id         BigInt       @id @default(autoincrement())
+  store      String
+  binding    StoreBinding @relation(fields: [store], references: [store], onUpdate: Restrict)
+  eventId    String?
+  outcome    String
+  recordedAt DateTime     @default(now())
+
+  @@index([eventId, recordedAt])
+  @@index([recordedAt])
+}
+
+model ApprovedUpdate {
+  cursor      Int          @id @default(autoincrement())
+  id          String       @unique
+  store       String
+  binding     StoreBinding @relation(fields: [store], references: [store], onUpdate: Restrict)
+  kind        String
+  productId   String?
+  baseVersion Int
+  patch       Json
+  approvedBy  String
+  approvedAt  DateTime     @default(now())
+}
+
+model StoreSnapshot {
+  store       String       @id
+  binding     StoreBinding @relation(fields: [store], references: [store], onUpdate: Restrict)
+  receivedAt  DateTime     @default(now())
+  lastUpload  DateTime?
+  pending     Int
+  needsReview Boolean
+  lowStock    Json
 }

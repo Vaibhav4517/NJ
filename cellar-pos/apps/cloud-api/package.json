@@ -4,9 +4,9 @@
   "private": true,
   "scripts": {
     "generate": "prisma generate --schema ../../prisma/cloud",
-    "build": "node --check main.cjs && node --check api.cjs",
+    "build": "node --check main.cjs && node --check api.cjs && node --check config.cjs && node --check repository.cjs && node --check provision.cjs && node --check approve.cjs && node --check events.cjs && node --check dashboard.cjs && node --check users.cjs",
     "start": "node main.cjs",
-    "test": "node --test ../../test/cloud.test.cjs"
+    "test": "node --test ../../test/cloud.test.cjs ../../test/dashboard.test.cjs"
   },
   "dependencies": {
     "express": "5.1.0",

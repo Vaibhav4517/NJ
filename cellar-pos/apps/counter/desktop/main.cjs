@@ -2,6 +2,22 @@ const { app, BrowserWindow, dialog, session, ipcMain } = require("electron");
 const fs = require("node:fs"),
   path = require("node:path");
 const dotenv = require("dotenv");
+function readDeviceEnv(file) {
+  if (!fs.existsSync(file)) return;
+  const values = dotenv.parse(fs.readFileSync(file));
+  for (const key of [
+    "COUNTER_STORE_URL",
+    "COUNTER_STORE_ID",
+    "COUNTER_ID",
+    "STORE_ACCESS_TOKEN",
+    "POS_PORT",
+    "ADMIN_PASSWORD",
+    "ADMIN_TOTP_SECRET",
+    ...Object.keys(values).filter((k) => /^ADMIN_MFA_[A-Z0-9_]+$/.test(k)),
+  ]) {
+    if (values[key] !== undefined) process.env[key] ??= values[key];
+  }
+}
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -17,13 +33,18 @@ if (!app.requestSingleInstanceLock()) {
     .then(async () => {
       const directory = app.getPath("userData");
       fs.mkdirSync(directory, { recursive: true });
-      dotenv.config({ path: path.join(directory, ".env") });
-      if (!app.isPackaged)
-        dotenv.config({ path: path.join(__dirname, "../../../.env") });
+      readDeviceEnv(path.join(directory, ".env"));
+      if (!app.isPackaged) {
+        readDeviceEnv(path.join(__dirname, "../.env"));
+        readDeviceEnv(path.join(__dirname, "../../../.env"));
+      }
       runtime = await require("./runtime.cjs").start(directory);
       session.defaultSession.webRequest.onBeforeSendHeaders((details, done) => {
-        if (new URL(details.url).origin === runtime.origin)
+        if (new URL(details.url).origin === runtime.origin) {
           details.requestHeaders["X-POS-Session"] = runtime.token;
+          if (runtime.counterId)
+            details.requestHeaders["X-Counter-ID"] = runtime.counterId;
+        }
         done({ requestHeaders: details.requestHeaders });
       });
       win = new BrowserWindow({
@@ -40,9 +61,15 @@ if (!app.requestSingleInstanceLock()) {
         },
       });
       win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-      win.webContents.on("will-navigate", (e, url) => {
-        if (new URL(url).origin !== runtime.origin) e.preventDefault();
-      });
+      for (const event of [
+        "will-navigate",
+        "will-redirect",
+        "will-attach-webview",
+      ])
+        win.webContents.on(event, (e) => e.preventDefault());
+      session.defaultSession.setPermissionRequestHandler(
+        (_wc, _permission, reply) => reply(false),
+      );
       function checkSender(e) {
         if (
           e.sender !== win.webContents ||

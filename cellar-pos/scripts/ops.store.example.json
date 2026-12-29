@@ -1,0 +1,39 @@
+{
+  "work": "D:/CellarOps/private",
+  "local": "D:/CellarOps/encrypted",
+  "offsite": "//backup-host/pos/store1",
+  "minFreeMiB": 2048,
+  "staleMinutes": 5,
+  "errorThreshold": 3,
+  "keep": 288,
+  "offsiteKeep": 2016,
+  "jobs": [
+    {
+      "name": "store1",
+      "type": "store",
+      "store": "store1",
+      "source": "C:/Cellar/store-data/store1.db",
+      "minutes": 5
+    },
+    {
+      "name": "store1-settings",
+      "type": "config",
+      "source": "C:/Cellar/apps/store-server/.env",
+      "minutes": 1440,
+      "keep": 7,
+      "offsiteKeep": 30
+    }
+  ],
+  "probes": [
+    {
+      "name": "local",
+      "service": "store",
+      "origin": "http://127.0.0.1:41790",
+      "tokenEnv": "STORE_ACCESS_TOKEN",
+      "requireSync": true,
+      "stores": [
+        "store1"
+      ]
+    }
+  ]
+}

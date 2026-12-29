@@ -1,22 +1,29 @@
 import React, { useState, useEffect } from "react";
 import { api, Input, money, cents, stamp, Sheet } from "./shared";
-export function Journal({ base, type, show }) {
+export function Journal({ base, type, show, cached = false }) {
   const [offset, page] = useState(0),
     [rows, set] = useState([]),
     [err, fail] = useState("");
   useEffect(() => {
     let active = true;
     set([]);
-    api(base + "/" + type + "?offset=" + offset)
+    fail("");
+    api(base + "/" + (cached ? "device/recent" : type) + "?offset=" + offset)
       .then((v) => active && set(v))
       .catch((e) => active && fail(e.message));
     return () => {
       active = false;
     };
-  }, [type, base, offset]);
+  }, [type, base, offset, cached]);
   return (
     <section>
-      <h2>{type === "audit" ? "Audit history" : "Transaction history"}</h2>
+      <h2>
+        {cached
+          ? "Recent receipt copies on this counter"
+          : type === "audit"
+            ? "Audit history"
+            : "Transaction history"}
+      </h2>
       {err && <p role="alert">{err}</p>}
       {!rows.length && <p>No entries on this page.</p>}
       {rows.map((x) =>

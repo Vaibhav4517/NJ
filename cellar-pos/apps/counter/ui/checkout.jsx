@@ -1,7 +1,17 @@
 import React, { useState, useEffect } from "react";
 import { api, Input, Check, money, cents } from "./shared";
 
-export function Checkout({ base, cart, shift, settings, onSale, busy }) {
+export function Checkout({
+  base,
+  cart,
+  shift,
+  settings,
+  role,
+  onSale,
+  busy,
+  connected,
+  ageChecked,
+}) {
   const [quote, setQuote] = useState(null),
     [error, fail] = useState(""),
     [lines, setLines] = useState([]),
@@ -10,25 +20,29 @@ export function Checkout({ base, cart, shift, settings, onSale, busy }) {
     [working, setWorking] = useState(false);
   const refresh = () => api(base + "/attempts").then(setAttempts);
   useEffect(() => {
-    api(base + "/quote", cart)
-      .then((q) => {
-        setQuote(q);
-        setLines([
-          {
-            id: crypto.randomUUID(),
-            method: "Cash",
-            value: (q.total / 100).toFixed(2),
-          },
-        ]);
-      })
-      .catch((e) => fail(e.message));
+    if (!connected) return;
+    fail("");
+    if (!quote)
+      api(base + "/quote", cart)
+        .then((q) => {
+          setQuote(q);
+          setLines([
+            {
+              id: crypto.randomUUID(),
+              method: "Cash",
+              value: (q.total / 100).toFixed(2),
+            },
+          ]);
+        })
+        .catch((e) => fail(e.message));
     refresh().catch((e) => fail(e.message));
-  }, []);
+  }, [connected]);
   if (!quote) return <p role="status">{error || "Pricing ticket..."}</p>;
   const remaining = quote.total - lines.reduce((n, x) => n + cents(x.value), 0);
   const update = (id, props) =>
     setLines((rows) => rows.map((x) => (x.id === id ? { ...x, ...props } : x)));
   const approve = async (x, status) => {
+    if (!connected || working) return;
     setWorking(true);
     fail("");
     try {
@@ -50,6 +64,7 @@ export function Checkout({ base, cart, shift, settings, onSale, busy }) {
     <form
       onSubmit={async (e) => {
         e.preventDefault();
+        if (!connected || busy || working) return;
         const f = Object.fromEntries(new FormData(e.currentTarget));
         fail("");
         const payments = lines.map((x) => ({
@@ -161,7 +176,7 @@ export function Checkout({ base, cart, shift, settings, onSale, busy }) {
               {!x.status && (
                 <button
                   type="button"
-                  disabled={working}
+                  disabled={!connected || working}
                   onClick={() => approve(x, "Pending")}
                 >
                   Start terminal payment
@@ -178,14 +193,14 @@ export function Checkout({ base, cart, shift, settings, onSale, busy }) {
                   />
                   <button
                     type="button"
-                    disabled={working}
+                    disabled={!connected || working}
                     onClick={() => approve(x, "Approved")}
                   >
                     Record approval
                   </button>
                   <button
                     type="button"
-                    disabled={working}
+                    disabled={!connected || working}
                     onClick={() => approve(x, "Failed")}
                   >
                     Record failure
@@ -243,22 +258,24 @@ export function Checkout({ base, cart, shift, settings, onSale, busy }) {
         <Check
           required
           name="age"
+          defaultChecked={ageChecked}
           label={"I verified the customer is " + settings.age + " or older"}
         />
       )}
-      {!cart.coupon &&
-        quote.discount * 100 >
-          quote.subtotal * (settings.approvalLimit ?? 15) && (
-          <>
-            <Input required label="Approving manager" name="manager" />
-            <Input required label="Manager PIN" type="password" name="pin" />
-          </>
-        )}
+      {((cart.exempt && role === "Cashier") ||
+        (!cart.coupon &&
+          quote.discount * 100 >
+            quote.subtotal * (settings.approvalLimit ?? 15))) && (
+        <>
+          <Input required label="Approving manager" name="manager" />
+          <Input required label="Manager PIN" type="password" name="pin" />
+        </>
+      )}
       {error && <p role="alert">{error}</p>}
       {!shift && <p>Open a shift before checkout.</p>}
       <button
         className="primary"
-        disabled={!shift || busy || working || remaining !== 0}
+        disabled={!connected || !shift || busy || working || remaining !== 0}
       >
         Complete sale
       </button>

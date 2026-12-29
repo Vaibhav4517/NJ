@@ -1,39 +1,22 @@
 ﻿const path = require("node:path");
 const { createApp } = require("./api.cjs");
-const {
-  requireSecret,
-  validStore,
-} = require("../../packages/shared/config.cjs");
+const { loadEnv, configuration } = require("./config.cjs");
+const { repository } = require("./repository.cjs");
 const { PrismaClient } = require("../../generated/cloud-api");
 
 function main() {
-  require("dotenv").config({
-    path: process.env.CLOUD_ENV_FILE || path.join(__dirname, ".env"),
-  });
-  const reportToken = requireSecret(
-    process.env.CLOUD_REPORT_TOKEN,
-    "CLOUD_REPORT_TOKEN",
-  );
-  const config = JSON.parse(process.env.CLOUD_STORES_JSON || "{}");
+  loadEnv();
+  const { stores: config, reportToken } = configuration();
   const stores = new Map(),
     clients = [];
-  const tokens = new Set([reportToken]),
-    urls = new Set();
-  for (const [id, { url, token }] of Object.entries(config)) {
-    if (!validStore(id)) throw Error("Invalid cloud store ID");
-    requireSecret(token, "Store ingestion token");
-    if (tokens.has(token) || urls.has(url))
-      throw Error("Each store requires a separate token and database URL");
-    tokens.add(token);
-    urls.add(url);
-    if (typeof url !== "string" || !/^postgres(?:ql)?:\/\//.test(url))
-      throw Error("Invalid PostgreSQL connection URL");
+  for (const [id, { url, token }] of config) {
     const client = new PrismaClient({ datasourceUrl: url });
     clients.push(client);
-    stores.set(id, { token, events: client.reportingEvent });
+    stores.set(id, { token, repository: repository(client, id) });
   }
   const app = createApp({
     stores,
+    users: require("./users.cjs").readUsers(stores),
     reportToken,
     dist: path.join(__dirname, "../../dist/head-office"),
   });
@@ -53,10 +36,9 @@ function main() {
 }
 try {
   main();
-} catch (e) {
+} catch {
   console.error(
-    "Cloud API configuration error: " +
-      (e instanceof SyntaxError ? "Invalid stores JSON" : e.message),
+    "Invalid cloud configuration. Check store IDs, PostgreSQL URLs, unique tokens and dashboard accounts.",
   );
   process.exitCode = 1;
 }

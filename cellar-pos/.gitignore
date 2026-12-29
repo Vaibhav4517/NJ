@@ -1,7 +1,15 @@
 node_modules/
+apps/cloud-api/.dashboard-users.json*
 generated/
 dist/
 release/
 .env
+.env.*
+!.env.example
 *.db*
+*.posbak
+*.posbak.partial
+ops.json
+ops-private/
+
 apps/store-server/data/

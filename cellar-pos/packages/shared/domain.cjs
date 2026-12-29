@@ -29,6 +29,7 @@ function initial() {
     payouts: [],
     closes: [],
     settings: {
+      version: 0,
       header: "Cellar Counter",
       age: 21,
       tax: 6625,
@@ -177,6 +178,15 @@ function decide(s, k, b, r, now) {
       const old =
         b.id && Object.hasOwn(s.products, b.id) ? s.products[b.id] : null;
       if (b.id && !old) fail("Unknown product");
+      if (
+        old &&
+        b.previousVersion !== undefined &&
+        b.previousVersion !== (old.version ?? 1)
+      )
+        throw Object.assign(
+          Error("Product changed. Reopen the product before saving."),
+          { status: 409 },
+        );
       if (b.vendor && !Object.hasOwn(s.vendors, b.vendor))
         fail("Unknown vendor");
       const code = field(b.code, "barcode suffix", 16);
@@ -189,6 +199,7 @@ function decide(s, k, b, r, now) {
         fail("Stock changed. Reopen the product before saving.");
       return {
         id: old?.id ?? randomUUID(),
+        version: old ? (old.version ?? 1) + 1 : 1,
         name: field(b.name, "product name"),
         group: field(b.group, "group"),
         price: integer(b.price, 1, 1000000, "price"),
@@ -196,7 +207,7 @@ function decide(s, k, b, r, now) {
         code,
         packs: validatePacks(
           s,
-          { id: old?.id },
+          { id: old?.id, price: b.price },
           b.packs ?? packs({ code, price: b.price }),
         ),
         brand: String(b.brand || ""),
@@ -260,6 +271,30 @@ function decide(s, k, b, r, now) {
         closed: now,
         expected: shift.opening + cash - paid,
         counted: integer(b.counted, 0, 1000000000, "drawer count"),
+      };
+    }
+    case "refund": {
+      const sale = s.sales.find((x) => x.id === b.saleId);
+      if (!shift || !sale || sale.shift !== shift.id || sale.register !== r)
+        fail("Select a receipt from the current shift");
+      if (s.payouts.some((p) => p.saleId === sale.id))
+        fail("Receipt already refunded");
+      if (
+        !sale.total ||
+        sale.phone ||
+        !(sale.payments?.length
+          ? sale.payments.every((p) => p.method === "Cash")
+          : sale.method === "Cash")
+      )
+        fail("Only cash receipts without a loyalty account can be refunded");
+      const reason = field(b.reason, "return reason", 100);
+      return {
+        saleId: sale.id,
+        amount: sale.total,
+        reason: "Refund: " + reason,
+        shift: shift.id,
+        time: now,
+        items: sale.items.map((i) => ({ id: i.id, units: i.units ?? i.qty })),
       };
     }
     case "payout":
@@ -357,6 +392,14 @@ function decide(s, k, b, r, now) {
     }
     case "settings":
       if (
+        b.previousVersion !== undefined &&
+        b.previousVersion !== s.settings.version
+      )
+        throw Object.assign(
+          Error("Settings changed. Reopen settings before saving."),
+          { status: 409 },
+        );
+      if (
         ![b.startHour, b.endHour].every((h) =>
           /^([01]\d|2[0-3]):[0-5]\d$/.test(h),
         )
@@ -439,10 +482,13 @@ function apply(s, k, d, r) {
       s.products[d.id].stock += d.delta;
       break;
     case "seed":
-      for (const p of d) s.products[p.id] = p;
+      for (const p of d) s.products[p.id] = { ...p, version: 1 };
       break;
     case "product":
-      s.products[d.id] = d;
+      s.products[d.id] = {
+        ...d,
+        version: (s.products[d.id]?.version ?? 0) + 1,
+      };
       break;
     case "customer":
       s.customers[d.phone] = { ...s.customers[d.phone], ...d };
@@ -453,6 +499,13 @@ function apply(s, k, d, r) {
     case "close":
       s.closes.push({ ...d, register: r });
       delete s.shifts[r];
+      break;
+    case "refund":
+      for (const line of d.items) {
+        s.products[line.id].stock += line.units;
+        s.products[line.id].sold -= line.units;
+      }
+      s.payouts.push({ ...d, register: r });
       break;
     case "payout":
       if (d.bill) s.bills[d.bill].balance -= d.amount;
@@ -465,7 +518,11 @@ function apply(s, k, d, r) {
       delete s.holds[d.id];
       break;
     case "settings":
-      s.settings = { ...s.settings, ...d };
+      s.settings = {
+        ...s.settings,
+        ...d,
+        version: (s.settings.version ?? 0) + 1,
+      };
       break;
     case "sale":
       for (const payment of d.payments ?? []) {
