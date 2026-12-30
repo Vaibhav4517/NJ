@@ -167,6 +167,27 @@ class Store {
           "../../../prisma/local/migrations/010_allocations/migration.sql",
         ),
       );
+    if (
+      !(
+        await this.db.$queryRawUnsafe(
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='PurchaseDocument'",
+        )
+      ).length
+    ) {
+      const ddl = fs.readFileSync(
+        path.join(
+          __dirname,
+          "../../../prisma/local/migrations/011_purchasing/migration.sql",
+        ),
+        "utf8",
+      );
+      await this.db.$transaction(
+        ddl
+          .split(";")
+          .filter((x) => x.trim())
+          .map((x) => this.db.$executeRawUnsafe(x)),
+      );
+    }
     const entries = await this.db.entry.findMany({ orderBy: { seq: "asc" } });
     this.writer = entries[0]?.writer ?? randomUUID();
     for (const e of entries) {
@@ -370,9 +391,38 @@ class Store {
         kind === "sale"
           ? await this.checkoutState(tx, body, register, counterId)
           : this.state;
+      if (
+        kind === "bill" &&
+        [
+          ...Object.values(state.bills),
+          ...Object.values(state.purchases).filter((x) => x.kind === "INV"),
+        ].some(
+          (x) =>
+            x.vendor === body.vendor &&
+            x.invoice.toLowerCase() === body.invoice?.trim().toLowerCase(),
+        )
+      )
+        throw Error("Duplicate invoice");
       const input = approve ? { ...body, ...(await approve(tx)) } : body;
       return {
-        ...decide(state, kind, input, register, new Date().toISOString()),
+        ...(kind === "purchase"
+          ? require("./purchasing.cjs").decide(
+              state,
+              input,
+              this.key,
+              register,
+              id,
+              new Date().toISOString(),
+              this.seq + 1,
+            )
+          : kind === "vendor"
+            ? require("./purchasing.cjs").vendor(
+                state,
+                input,
+                this.key,
+                new Date().toISOString(),
+              )
+            : decide(state, kind, input, register, new Date().toISOString())),
         employee: body.employee ?? null,
         actorId: body.actorId ?? null,
         approverId: kind === "sale" ? (input.approverId ?? null) : null,

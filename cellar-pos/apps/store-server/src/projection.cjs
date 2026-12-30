@@ -271,7 +271,7 @@ async function project(tx, e, d, live = false) {
   }
   if (kind === "vendor")
     await run(
-      "INSERT INTO Vendor VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,contact=excluded.contact,terms=excluded.terms",
+      "INSERT INTO Vendor(id,name,contact,terms) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,contact=excluded.contact,terms=excluded.terms",
       d.id,
       d.name,
       d.contact,
@@ -279,7 +279,7 @@ async function project(tx, e, d, live = false) {
     );
   if (kind === "bill")
     await run(
-      "INSERT INTO VendorBill VALUES (?,?,?,?,?,?)",
+      "INSERT INTO VendorBill(id,vendorId,invoice,amount,balance,due) VALUES (?,?,?,?,?,?)",
       d.id,
       d.vendor,
       d.invoice,
@@ -287,6 +287,106 @@ async function project(tx, e, d, live = false) {
       d.balance,
       d.due,
     );
+  if (kind === "vendor" && d.opening) {
+    const b = d.opening;
+    await run(
+      "INSERT INTO VendorBill(id,vendorId,invoice,amount,balance,due) VALUES(?,?,?,?,?,?)",
+      b.id,
+      b.vendor,
+      b.invoice,
+      b.amount,
+      b.balance,
+      b.due,
+    );
+  }
+  if (kind === "purchase") {
+    for (const a of d.docs)
+      await run(
+        "INSERT INTO PurchaseDocument(id,vendorId,number,kind,status,time,body,checkKey) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,body=excluded.body",
+        a.id,
+        a.vendor,
+        a.number,
+        a.kind,
+        a.status,
+        a.time,
+        JSON.stringify(a),
+        a.checkKey ?? null,
+      );
+    for (const l of d.links)
+      await run(
+        "INSERT INTO VendorProduct(vendorId,productId,barcode,body) VALUES(?,?,?,?) ON CONFLICT(vendorId,productId,barcode) DO UPDATE SET body=excluded.body",
+        l.vendor,
+        l.product,
+        l.barcode,
+        JSON.stringify(l),
+      );
+    for (const [i, m] of d.moves.entries()) {
+      if (
+        !(await run(
+          "UPDATE Inventory SET units=units+?,version=version+1 WHERE productId=? AND units+? BETWEEN 0 AND 2147483647",
+          m.delta,
+          m.product,
+          m.delta,
+        ))
+      )
+        throw Error("Invalid inventory change");
+      await movement(
+        m.product,
+        m.delta,
+        m.delta > 0 ? "Delivery" : "Adjustment",
+        id + "/" + i,
+      );
+    }
+    for (const b of d.bills) {
+      if (d.op === "invoice")
+        await run(
+          "INSERT INTO VendorBill(id,vendorId,invoice,amount,balance,due) VALUES(?,?,?,?,?,?)",
+          b.id,
+          b.vendor,
+          b.invoice,
+          b.amount,
+          b.balance,
+          b.due,
+        );
+      else if (
+        !(await run(
+          "UPDATE VendorBill SET balance=? WHERE id=? AND vendorId=?",
+          b.balance,
+          b.id,
+          b.vendor,
+        ))
+      )
+        throw Error("Missing vendor bill");
+    }
+    if (d.cash)
+      await run(
+        "INSERT INTO Payout(id,shiftId,employee,amount,reason,vendorId) VALUES(?,?,?,?,?,?)",
+        id,
+        d.cash.shift,
+        d.employee,
+        d.cash.amount,
+        d.cash.reason,
+        d.vendor,
+      );
+    if (d.op === "pay")
+      for (const l of d.docs[0].lines) {
+        if (d.cash)
+          await run(
+            "INSERT INTO VendorPaymentAllocation(payoutId,billId,amount) VALUES(?,?,?)",
+            id,
+            l.bill,
+            l.amount,
+          );
+        else
+          await run(
+            "INSERT INTO PurchaseAllocation(paymentId,billId,amount) VALUES(?,?,?)",
+            id,
+            l.bill,
+            l.amount,
+          );
+      }
+    if (d.mail) await tx.emailOutbox.create({ data: d.mail });
+  }
   if (kind === "refund") {
     for (const [i, line] of d.items.entries()) {
       if (
@@ -320,7 +420,7 @@ async function project(tx, e, d, live = false) {
       )
         throw Error("Invoice balance changed");
       await run(
-        "INSERT INTO VendorPaymentAllocation VALUES (?,?,?)",
+        "INSERT INTO VendorPaymentAllocation(payoutId,billId,amount) VALUES (?,?,?)",
         id,
         d.bill,
         d.amount,
@@ -381,7 +481,9 @@ async function project(tx, e, d, live = false) {
     "INSERT INTO AuditLog(id,employee,action,time) VALUES (?,?,?,?)",
     id,
     d.employee ?? null,
-    kind,
+    kind === "purchase"
+      ? "purchase " + d.op + " " + (d.docs[0]?.number || d.mail?.documentId)
+      : kind,
     time,
   );
   await run(

@@ -4,7 +4,7 @@ import "./style.css";
 
 async function api(path, body) {
   const r = await fetch("/api/v1/dashboard/" + path, {
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(15000),
     ...(body
       ? {
           method: "POST",

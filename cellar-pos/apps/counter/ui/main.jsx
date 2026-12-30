@@ -20,6 +20,7 @@ import {
   GiftLedger,
 } from "./office";
 import { Allocations } from "./allocations";
+import { Purchasing } from "./purchasing";
 import { Checkout } from "./checkout";
 import { Login, Staff } from "./staff";
 import { packs, packName, PackEditor, LabelSheet } from "./packs";
@@ -42,6 +43,7 @@ const pages = [
   "Products",
   "Customers",
   "Paid out",
+  "Vendors & Purchasing",
   "Back office",
   "Transactions",
   "Customize",
@@ -687,6 +689,8 @@ function Counter({ store, reg, identity, logout }) {
           {pages
             .filter(
               (p) =>
+                (p !== "Vendors & Purchasing" ||
+                  (identity.deviceCache && s.role !== "Cashier")) &&
                 (p !== "Admin" || s.admin) &&
                 (!["Paid out", "Products", "Back office"].includes(p) ||
                   s.role !== "Cashier"),
@@ -1075,6 +1079,12 @@ function Counter({ store, reg, identity, logout }) {
               </button>
             </section>
           </div>
+        )}
+        {page === "Vendors & Purchasing" && (
+          <Purchasing
+            {...{ base, connected, act, show, refresh }}
+            username={identity.username}
+          />
         )}
         {page === "Back office" && (
           <>

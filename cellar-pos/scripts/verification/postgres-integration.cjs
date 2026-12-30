@@ -270,6 +270,21 @@ async function main() {
           "accepted",
         );
       }
+      const purchase = {
+        ...event,
+        id: randomUUID(),
+        type: "purchase.recorded",
+        payload: {
+          operation: "receive",
+          vendorId: randomUUID(),
+          documentId: randomUUID(),
+          amount: 2000,
+        },
+      };
+      assert.equal((await send("store1", purchase)).body.status, "accepted");
+      assert.equal((await send("store1", purchase)).body.status, "duplicate");
+      assert.equal((await send("store2", purchase)).code, 403);
+      console.log("PASS store-bound purchasing event replay");
       const report = await (
         await fetch(origin + "report/sales", {
           headers: { Authorization: "Bearer " + reportToken },

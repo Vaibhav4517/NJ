@@ -8,6 +8,8 @@ An Electron retail register, an Express store server, an Express reporting API a
 2. Follow [store and counter setup](docs/operations/SETUP.md#set-up-one-store-server) for the local network.
 3. Follow [Neon setup](docs/operations/NEON.md) for the cloud API. Run `npm run cloud:check` before starting synchronization.
 
+See [Vendors & Purchasing](docs/VENDOR_MODULE.md) for orders, receiving, invoice matching, payables, checks, returns, email and reporting. The [Windows test guide](docs/VENDOR_TESTING.md) covers the isolated register simulator.
+
 | Area | Guides |
 | --- | --- |
 | Daily operations | [Register guide](docs/operations/USER_GUIDE.md) · [Accounts and MFA](docs/operations/ACCESS_CONTROL.md) · [Isolated checkout](docs/operations/ISOLATED_CHECKOUT.md) |

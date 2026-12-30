@@ -9,6 +9,7 @@ datasource db {
 }
 
 model Entry {
+  mail      EmailOutbox?
   command   CommandMetadata?
   seq       Int              @id @default(autoincrement())
   id        String           @unique
@@ -184,14 +185,15 @@ model Payout {
 }
 
 model Product {
-  id          String        @id
+  suppliers   VendorProduct[]
+  id          String          @id
   name        String
   categoryId  String
   vendorId    String?
   hidden      Boolean
   Inventory   Inventory?
-  Vendor      Vendor?       @relation(fields: [vendorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  Category    Category      @relation(fields: [categoryId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Vendor      Vendor?         @relation(fields: [vendorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  Category    Category        @relation(fields: [categoryId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   ProductPack ProductPack[]
   ProductTax  ProductTax?
   SaleItem    SaleItem[]
@@ -386,16 +388,21 @@ model UserStore {
 }
 
 model Vendor {
-  id         String       @id
+  documents  PurchaseDocument[]
+  supplies   VendorProduct[]
+  id         String             @id
   name       String
   contact    String
   terms      String
   Payout     Payout[]
   Product    Product[]
   VendorBill VendorBill[]
+
+  @@index([name])
 }
 
 model VendorBill {
+  allocations             PurchaseAllocation[]
   id                      String                    @id
   vendorId                String
   invoice                 String
@@ -406,6 +413,62 @@ model VendorBill {
   VendorPaymentAllocation VendorPaymentAllocation[]
 
   @@unique([vendorId, invoice], map: "sqlite_autoindex_VendorBill_2")
+  @@index([due])
+}
+
+model PurchaseDocument {
+  id          String               @id
+  vendorId    String
+  number      String               @unique
+  kind        String
+  status      String
+  time        String
+  body        String
+  checkKey    String?              @unique
+  vendor      Vendor               @relation(fields: [vendorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  allocations PurchaseAllocation[]
+  mail        EmailOutbox[]
+
+  @@index([vendorId, kind, time])
+  @@index([status, time])
+}
+
+model VendorProduct {
+  vendorId  String
+  productId String
+  barcode   String
+  body      String
+  vendor    Vendor  @relation(fields: [vendorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  product   Product @relation(fields: [productId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([vendorId, productId, barcode])
+  @@index([productId])
+}
+
+model PurchaseAllocation {
+  paymentId String
+  billId    String
+  amount    Int
+  payment   PurchaseDocument @relation(fields: [paymentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  bill      VendorBill       @relation(fields: [billId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([paymentId, billId])
+}
+
+model EmailOutbox {
+  id         String           @id
+  documentId String
+  recipient  String
+  subject    String
+  message    String
+  snapshot   String
+  status     String
+  attempts   Int              @default(0)
+  nextTry    String
+  command    Entry            @relation(fields: [id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  document   PurchaseDocument @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([status, nextTry])
 }
 
 model VendorPaymentAllocation {

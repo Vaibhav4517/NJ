@@ -35,6 +35,36 @@ function parseEvent(body, store, legacy = false) {
   const type = legacy ? "sale.completed" : body.type;
   const payload = legacy ? { totalCents: body.totalCents } : body.payload;
   switch (type) {
+    case "purchase.recorded":
+      if (
+        !only(payload, ["operation", "vendorId", "documentId", "amount"]) ||
+        !isId(payload.vendorId) ||
+        !isId(payload.documentId) ||
+        !cents(payload.amount) ||
+        ![
+          "split",
+          "voidBill",
+          "replacement",
+          "order",
+          "approve",
+          "amend",
+          "sent",
+          "close",
+          "cancel",
+          "receive",
+          "saveReceiving",
+          "discrepancy",
+          "invoice",
+          "invoiceDraft",
+          "pay",
+          "check",
+          "reverse",
+          "return",
+          "credit",
+        ].includes(payload.operation)
+      )
+        return null;
+      break;
     case "sale.completed":
       if (
         !only(payload, ["totalCents", "receiptId", "taxCents"]) ||

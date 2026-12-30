@@ -53,6 +53,20 @@ test("Live store WAL restore drill retains catalog, sale, stock, pending deliver
     items: [{ id: p.id, qty: 2 }],
     received: 1000,
   });
+  const supplier = await act("vendor", { name: "Backup Supply" });
+  const order = await act("purchase", {
+    op: "order",
+    vendor: supplier.id,
+    lines: [
+      {
+        product: p.id,
+        barcode: require("../packages/shared/operations.cjs").packs(p)[0]
+          .barcode,
+        qty: 2,
+        cost: 77,
+      },
+    ],
+  });
   const events = await original.db.syncDelivery.findMany({
     orderBy: { id: "asc" },
   });
@@ -72,6 +86,7 @@ test("Live store WAL restore drill retains catalog, sale, stock, pending deliver
   );
   await assert.rejects(restore(config, job, remote, dest, env), /EEXIST/);
   copy = await new Store("store1", dest, ["R1"]).init();
+  assert.deepEqual(copy.state.purchases[order.docs[0].id], order.docs[0]);
   assert.equal(copy.state.products[p.id].stock, 6);
   assert.equal(copy.state.products[p.id].name, p.name);
   assert.equal(

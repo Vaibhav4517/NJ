@@ -19,6 +19,12 @@ function initial() {
     rewards: {},
     products: {},
     gifts: {},
+    vendorLedger: [],
+    purchases: {},
+    supplies: {},
+    returned: {},
+    unbilledReturns: {},
+    invoiced: {},
     bills: {},
     vendors: {},
     cardRefs: new Set(),
@@ -300,7 +306,8 @@ function decide(s, k, b, r, now) {
     case "payout":
       if (
         b.bill &&
-        (!Object.hasOwn(s.bills, b.bill) || b.amount > s.bills[b.bill].balance)
+        (!Object.hasOwn(s.bills, b.bill) ||
+          b.amount > s.bills[b.bill].balance - (s.bills[b.bill].pending || 0))
       )
         fail("Payment exceeds outstanding invoice");
       if (!shift) fail("Open a shift first");
@@ -455,6 +462,53 @@ function decide(s, k, b, r, now) {
   }
 }
 function apply(s, k, d, r) {
+  function ledger(vendor, type, ref, delta, notes = "") {
+    s.vendorLedger.push({
+      vendor,
+      type,
+      ref,
+      delta,
+      time: d.opening?.due || d.time || d.created || d.due,
+      amount: d.docs?.[0]?.amount ?? Math.abs(delta),
+      employee: d.employee,
+      notes,
+    });
+  }
+  if (k === "vendor" && d.opening)
+    ledger(d.id, "Opening", d.code, d.opening.amount, d.opening.due);
+  if (k === "bill") ledger(d.vendor, "Invoice", d.invoice, d.amount);
+  if (k === "payout" && d.bill)
+    ledger(
+      s.bills[d.bill].vendor,
+      "Cash",
+      s.bills[d.bill].invoice,
+      -d.amount,
+      d.reason,
+    );
+  if (
+    k === "purchase" &&
+    [
+      "voidBill",
+      "invoice",
+      "pay",
+      "reverse",
+      "check",
+      "return",
+      "credit",
+    ].includes(d.op)
+  ) {
+    const a = d.docs[0];
+    ledger(
+      d.vendor,
+      a.kind + " " + a.status,
+      a.number,
+      d.bills.reduce(
+        (t, b) => t + b.balance - (s.bills[b.id]?.balance || 0),
+        0,
+      ),
+      d.notes || a.reason || a.reference,
+    );
+  }
   switch (k) {
     case "coupon":
       s.coupons[d.code] = d;
@@ -468,6 +522,30 @@ function apply(s, k, d, r) {
       break;
     case "vendor":
       s.vendors[d.id] = d;
+      if (d.opening) s.bills[d.opening.id] = d.opening;
+      break;
+    case "purchase":
+      for (const doc of d.docs) {
+        s.purchases[doc.id] = doc;
+        if (doc.kind === "INV" && doc.status !== "Draft")
+          for (const line of doc.lines) {
+            const key = line.receipt + "/" + line.index;
+            s.invoiced[key] =
+              (s.invoiced[key] || 0) +
+              (doc.status === "Voided" ? -1 : 1) * line.allowed;
+          }
+        if (doc.kind === "RET" && d.op === "return") {
+          const key = doc.receipt + "/" + doc.index;
+          s.returned[key] = (s.returned[key] || 0) + doc.qty;
+          if (!doc.bill)
+            s.unbilledReturns[key] = (s.unbilledReturns[key] || 0) + doc.qty;
+        }
+      }
+      for (const l of d.links)
+        s.supplies[JSON.stringify([l.vendor, l.product, l.barcode])] = l;
+      for (const b of d.bills) s.bills[b.id] = b;
+      for (const m of d.moves) s.products[m.product].stock += m.delta;
+      if (d.cash) s.payouts.push({ ...d.cash, register: r });
       break;
     case "bill":
       s.bills[d.id] = d;

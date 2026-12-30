@@ -147,66 +147,51 @@ function repository(db, store) {
       });
     },
     async overview(from, until) {
-      return db.$transaction(
-        async (tx) => {
-          await verify(tx, store);
-          const where = { store, occurredAt: { gte: from, lt: until } };
-          const stats = await tx.reportingEvent.aggregate({
-            where,
-            _count: { _all: true },
-            _sum: { totalCents: true },
-          });
-          const recent = await tx.reportingEvent.findMany({
-            where,
-            take: 10,
-            orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
-            select: {
-              id: true,
-              register: true,
-              occurredAt: true,
-              totalCents: true,
-            },
-          });
-          const events = await tx.syncEvent.findMany({
-            where: {
-              store,
-              type: "sale.completed",
-              id: { in: recent.map((r) => r.id) },
-            },
-            select: { id: true, payload: true },
-          });
-          const receipts = recent.map((row) => {
-            const info = events.find((e) => e.id === row.id)?.payload;
-            return {
-              ...row,
-              receiptId: info?.receiptId,
-              taxCents: info?.taxCents,
-            };
-          });
-          const shifts = await tx.shiftClose.findMany({
-            where: { event: where },
-            take: 10,
-            orderBy: [{ event: { occurredAt: "desc" } }, { eventId: "desc" }],
-            select: {
-              shiftId: true,
-              expectedCents: true,
-              countedCents: true,
-              event: { select: { register: true, occurredAt: true } },
-            },
-          });
-          const snapshot = await tx.storeSnapshot.findUnique({
-            where: { store },
-          });
-          return {
-            sales: stats._count._all,
-            totalCents: stats._sum.totalCents ?? 0,
-            receipts,
-            shifts: shifts.map(({ event, ...s }) => ({ ...event, ...s })),
-            snapshot,
-          };
-        },
-        { isolationLevel: "RepeatableRead" },
-      );
+      // One PostgreSQL statement keeps all sections on the same snapshot and
+      // avoids a network round trip per section on distant store databases.
+      const [result] = await db.$queryRaw`
+        SELECT totals.*,
+          (SELECT jsonb_agg(r ORDER BY r."occurredAt" DESC, r.id DESC)
+           FROM (
+             SELECT t.id, t.register, t."occurredAt" AT TIME ZONE 'UTC' AS "occurredAt",
+                    t."totalCents", e.payload->'receiptId' AS "receiptId",
+                    e.payload->'taxCents' AS "taxCents"
+             FROM "ReportingEvent" t LEFT JOIN "SyncEvent" e
+               ON e.id=t.id AND e.store=t.store AND e.type='sale.completed'
+             WHERE t.store=b.store AND t."occurredAt" >= (${from}::timestamptz AT TIME ZONE 'UTC') AND t."occurredAt" < (${until}::timestamptz AT TIME ZONE 'UTC')
+             ORDER BY t."occurredAt" DESC, t.id DESC LIMIT 10
+           ) r) AS receipts,
+          (SELECT jsonb_agg(to_jsonb(r) - 'eventId' ORDER BY r."occurredAt" DESC, r."eventId" DESC)
+           FROM (
+             SELECT c."eventId", c."shiftId", c."expectedCents", c."countedCents",
+                    e.register, e."occurredAt" AT TIME ZONE 'UTC' AS "occurredAt"
+             FROM "ShiftClose" c JOIN "SyncEvent" e ON e.id=c."eventId"
+             WHERE e.store=b.store AND e."occurredAt" >= (${from}::timestamptz AT TIME ZONE 'UTC') AND e."occurredAt" < (${until}::timestamptz AT TIME ZONE 'UTC')
+             ORDER BY e."occurredAt" DESC, c."eventId" DESC LIMIT 10
+           ) r) AS shifts,
+          (SELECT to_jsonb(s) FROM "StoreSnapshot" s WHERE s.store=b.store) AS snapshot
+        FROM "StoreBinding" b CROSS JOIN LATERAL (
+          SELECT count(*) AS sales, coalesce(sum("totalCents"),0) AS "totalCents"
+          FROM "ReportingEvent"
+          WHERE store=b.store AND "occurredAt" >= (${from}::timestamptz AT TIME ZONE 'UTC') AND "occurredAt" < (${until}::timestamptz AT TIME ZONE 'UTC')
+        ) totals
+        WHERE b.slot=1 AND b.store=${store}`;
+      if (!result) throw Error("Database is not provisioned for this store");
+      const snapshot = result.snapshot;
+      if (snapshot) {
+        for (const key of ["receivedAt", "lastUpload"])
+          if (snapshot[key]) snapshot[key] = new Date(snapshot[key] + "Z");
+      }
+      const dated = rows => (rows ?? []).map(row => ({
+        ...row, occurredAt: new Date(row.occurredAt),
+      }));
+      return {
+        sales: Number(result.sales),
+        totalCents: Number(result.totalCents),
+        receipts: dated(result.receipts),
+        shifts: dated(result.shifts),
+        snapshot,
+      };
     },
     async report() {
       await verify(db, store);

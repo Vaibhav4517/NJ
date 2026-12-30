@@ -6,13 +6,15 @@
     "generate": "prisma generate --schema ../../prisma/local",
     "build": "node --check src/allocations.cjs && node --check src/staff.cjs && node --check src/main.cjs && node --check src/api.cjs && node --check src/sync.cjs && node --check src/outbox.cjs",
     "start": "node src/main.cjs",
-    "test": "node --test ../../test/isolation.test.cjs ../../test/access.test.cjs ../../test/sync.test.cjs ../../test/api.test.cjs ../../test/store.test.cjs ../../test/operations.test.cjs ../../test/recovery.test.cjs ../../test/lan.test.cjs ../../test/authority.test.cjs"
+    "test": "node --test ../../test/purchasing.test.cjs ../../test/purchase-api.test.cjs ../../test/isolation.test.cjs ../../test/access.test.cjs ../../test/sync.test.cjs ../../test/api.test.cjs ../../test/store.test.cjs ../../test/operations.test.cjs ../../test/recovery.test.cjs ../../test/lan.test.cjs ../../test/authority.test.cjs"
   },
   "dependencies": {
-    "express": "5.1.0",
+    "@prisma/client": "6.19.0",
     "dotenv": "16.6.1",
+    "express": "5.1.0",
+    "nodemailer": "^11.4.1",
     "otpauth": "9.4.1",
-    "@prisma/client": "6.19.0"
+    "pdfkit": "^0.15.2"
   },
   "devDependencies": {
     "prisma": "6.19.0"

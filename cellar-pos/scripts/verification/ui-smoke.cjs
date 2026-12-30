@@ -82,7 +82,7 @@ async function prepareLan() {
 const timeout = setTimeout(() => {
   console.error("UI smoke timed out");
   app.exit(1);
-}, 85000);
+}, 145000);
 app.once("browser-window-created", (_, win) => {
   win.webContents.once("did-finish-load", async () => {
     const js = (code) => win.webContents.executeJavaScript(code);
@@ -92,7 +92,12 @@ app.once("browser-window-created", (_, win) => {
         await wait(100);
       }
       const dialog = await js('document.querySelector("dialog h2")?.innerText');
-      throw Error("UI condition failed: " + code + " (dialog " + dialog + ")");
+      const message = await js(
+        'document.querySelector(".buy [role=status]")?.innerText',
+      );
+      throw Error(
+        "UI condition failed: " + code + " (dialog " + dialog + ") " + message,
+      );
     };
     const click = async (label) => {
       const target =
@@ -283,6 +288,52 @@ app.once("browser-window-created", (_, win) => {
       );
       await js('document.querySelector("button[aria-label=Close]").click()');
       await has('document.body.innerText.includes("Part paid")');
+      if (lan) {
+        await click("Vendors & Purchasing");
+        await click("+ New Vendor");
+        await input("name", "QA Warehouse");
+        await click("Save vendor");
+        await has('document.body.innerText.includes("QA Warehouse")');
+        await click("+ New Purchase Order");
+        await has('!!document.querySelector(".buy-options")');
+        await js(`window.confirm=()=>true;
+          const box=document.querySelector('.buy input[placeholder*=barcode]');
+          box.value="01001";
+          box.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))`);
+        await has('!!document.querySelector(".buy input[aria-label$=rate]")');
+        await js(`const field=document.querySelector(".buy input[aria-label$=rate]");
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(field,"12.50");
+          field.dispatchEvent(new Event("input",{bubbles:true}))`);
+        await click("Save draft");
+        await click("Approve order");
+        await has(
+          '!!document.querySelector(".buy-print")?.innerText.includes("Approved")',
+        );
+        await js(
+          '[...document.querySelectorAll(".buy button:not([aria-pressed])")].find(b=>b.innerText==="Receive Products").click()',
+        );
+        await click("Receive all remaining");
+        await click("Confirm receiving");
+        await has(
+          'document.querySelector(".buy-print")?.innerText.includes("GRN-")',
+        );
+        await click("Verify Bill");
+        await has('!!document.querySelector(".buy input[name=invoice]")');
+        await input("invoice", "LAN-QA-1");
+        await click("Verify bill");
+        await has(
+          'document.querySelector(".buy-print")?.innerText.includes("INV-")',
+        );
+        await click("Pay Vendor");
+        await click("Record payment");
+        await has(
+          'document.querySelector(".buy-print")?.innerText.includes("PAY-")',
+        );
+        await click("Transactions");
+        console.log(
+          "PASS LAN vendor, approval, receiving, invoice and recorded ACH payment",
+        );
+      }
       await click("Customize");
       await has(
         'document.body.innerText.includes("Printer default") || !!document.querySelector("fieldset")',

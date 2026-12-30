@@ -27,6 +27,16 @@ async function main() {
   );
   if (/^[\\/]{2}/.test(directory))
     throw Error("Use a local store data directory");
+  // A duplicate start must not migrate a running store's database.
+  if (port) {
+    await new Promise((resolve, reject) => {
+      const probe = require("node:net").createServer();
+      probe.once("error", reject);
+      probe.listen(port, process.env.STORE_HOST || "127.0.0.1", () =>
+        probe.close(resolve),
+      );
+    });
+  }
   fs.mkdirSync(directory, { recursive: true });
   const server = await start(directory, {
     seedCatalog: process.env.POS_SEED_CATALOG !== "false",
@@ -66,6 +76,8 @@ async function main() {
   process.once("SIGTERM", stop);
 }
 main().catch((e) => {
-  console.error(e.message);
+  console.error(e.code === "EADDRINUSE"
+    ? `Store port ${e.port} is already in use. Check the existing store server before starting another copy.`
+    : e.message);
   process.exitCode = 1;
 });

@@ -1,0 +1,98 @@
+.buy fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.buy .tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin: 0.7rem 0;
+  align-items: center;
+}
+.buy button[aria-pressed="true"] {
+  background: #176b75;
+  color: white;
+}
+.buy input,
+.buy select {
+  width: auto;
+  max-width: 100%;
+}
+.buy .record {
+  display: block;
+  width: 100%;
+  text-align: left;
+  margin: 0.35rem 0;
+}
+.buy-scroll,
+.buy-options {
+  overflow: auto;
+  max-height: 48vh;
+}
+.buy-options {
+  max-height: 135px;
+}
+.buy table {
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.buy th,
+.buy td {
+  padding: 7px;
+  border-bottom: 1px solid #8599a580;
+  white-space: nowrap;
+}
+.buy td input {
+  width: 6rem;
+  padding: 6px;
+}
+.buy-fields,
+.buy-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
+  gap: 10px;
+  margin: 1rem 0;
+}
+.buy-fields label,
+.buy-cards div {
+  display: grid;
+  gap: 0.4rem;
+}
+.buy-cards div {
+  padding: 12px;
+  border: 1px solid #8599a580;
+  border-radius: 9px;
+}
+.buy-cards strong {
+  font-size: 1.25rem;
+}
+@media print {
+  body:has(.buy-print) main {
+    display: block !important;
+  }
+  body:has(.buy-print)
+    :is(main, .buy, fieldset)
+    > :not(:has(.buy-print), .buy-print) {
+    display: none !important;
+  }
+  .buy-scroll {
+    overflow: visible;
+    max-height: none;
+  }
+  .buy table,
+  .buy tbody,
+  .buy tr,
+  .buy td {
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .buy th {
+    display: none;
+  }
+  .buy td:before {
+    content: attr(data-label) "  ";
+    font-weight: bold;
+  }
+}

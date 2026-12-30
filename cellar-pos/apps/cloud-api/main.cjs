@@ -25,6 +25,12 @@ function main() {
     process.env.CLOUD_HOST || "127.0.0.1",
     () => console.log("Cloud API listening on port " + server.address().port),
   );
+  server.once("error", (error) => {
+    console.error(error.code === "EADDRINUSE"
+      ? `Cloud API port ${error.port} is already in use. Check the existing dashboard at http://localhost:${error.port}/.`
+      : `Cloud API could not start (${error.code}). Check CLOUD_HOST and CLOUD_PORT.`);
+    process.exitCode = 1;
+  });
   const stop = () =>
     server.close(() =>
       Promise.all(clients.map((c) => c.$disconnect())).finally(() =>

@@ -35,6 +35,13 @@ function deliveries(entry, d, movements) {
       body: JSON.stringify(event),
     });
   }
+  if (kind === "purchase" && !d.mail)
+    push(id, "purchase.recorded", {
+      operation: d.op,
+      vendorId: d.vendor,
+      documentId: d.docs[0].id,
+      amount: d.docs[0].amount ?? 0,
+    });
   if (kind === "sale")
     push(id, "sale.completed", {
       totalCents: d.total,
@@ -81,7 +88,9 @@ async function migrateOutbox(db) {
         where: {
           acknowledgedAt: null,
           Entry: {
-            kind: { in: ["seed", "sale", "stock", "product", "close"] },
+            kind: {
+              in: ["seed", "sale", "stock", "product", "close", "purchase"],
+            },
           },
         },
         include: { Entry: true },
@@ -93,6 +102,7 @@ async function migrateOutbox(db) {
         if (e.kind === "seed") keys = d.map((p) => e.id + p.id);
         if (e.kind === "product") keys = [e.id + d.id];
         if (e.kind === "stock") keys = [e.id];
+        if (e.kind === "purchase") keys = d.moves.map((_, i) => e.id + "/" + i);
         if (e.kind === "sale") keys = d.items.map((_, i) => e.id + "/" + i);
         const movements = keys.length
           ? await tx.stockMovement.findMany({ where: { id: { in: keys } } })

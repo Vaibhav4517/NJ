@@ -129,6 +129,13 @@ async function start(directory, options = {}) {
   });
   const base = "/api/:store/:register";
   readRoutes(app, base);
+  let stopMail;
+  if (accessToken) {
+    require("./vendor-view.cjs").routes(app, base);
+    stopMail = await require("./vendor-documents.cjs").start(
+      stores[storeIds[0]],
+    );
+  }
   if (accessToken) require("./allocations.cjs").routes(app, base);
   app.get(base + "/registers", async (req, res) =>
     res.json(
@@ -472,6 +479,7 @@ async function start(directory, options = {}) {
       "product",
       "payout",
       "stock",
+      ...(accessToken ? ["purchase"] : []),
       "vendor",
       "bill",
       "giftIssue",
@@ -581,6 +589,7 @@ async function start(directory, options = {}) {
     address: server.address(),
     token,
     stop: async () => {
+      stopMail?.();
       server.close();
       await Promise.all(Object.values(stores).map((s) => s.stop()));
     },

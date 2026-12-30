@@ -111,7 +111,7 @@ function routes(app, { users, stores, log }) {
           const result = await Promise.race([
             stores.get(store).repository.overview(from, until),
             new Promise((_, reject) => {
-              timer = setTimeout(reject, 6500);
+              timer = setTimeout(reject, 10000);
             }),
           ]);
           const { snapshot, ...report } = result;

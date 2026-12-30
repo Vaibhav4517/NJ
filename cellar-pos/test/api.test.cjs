@@ -72,6 +72,8 @@ test("desktop HTTP session, till checkout, authorization and store isolation", a
     cookie = emp.headers.get("set-cookie").split(";")[0];
     assert.equal((await action("settings", {})).status, 403);
     assert.equal((await action("product", {})).status, 403);
+    for (const op of ["pay", "approve", "receive", "reverse"])
+      assert.equal((await action("purchase", { op })).status, 403);
     assert.equal((await request("/api/staff")).status, 403);
     assert.equal((await request("/api/store1/R2/state")).status, 403);
     assert.equal((await request("/api/store1/R1/barcode/02001")).status, 200);

@@ -84,7 +84,8 @@ function statePage(store, query, role, register) {
     ),
     bills: manager && query.page === "Back office" ? s.bills : {},
     vendors:
-      manager && ["Products", "Back office"].includes(query.page)
+      manager &&
+      ["Products", "Back office", "Vendors & Purchasing"].includes(query.page)
         ? s.vendors
         : {},
     payouts: manager && query.page === "Paid out" ? s.payouts.slice(-100) : [],
